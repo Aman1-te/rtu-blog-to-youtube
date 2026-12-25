@@ -7,7 +7,7 @@ Runs on GitHub Actions. For every newly published blog post it:
      with Hindi voice, Hindi captions and animated point cards,
   4. uploads it to YouTube Shorts, Instagram Reels and the Facebook Page (each only if its secrets exist).
 """
-import asyncio, html, io, json, os, random, re, subprocess, tempfile, time
+import asyncio, datetime, html, io, json, os, random, re, subprocess, tempfile, time
 from pathlib import Path
 
 import requests
@@ -73,7 +73,23 @@ def clean(t):
 
 
 def fetch_posts():
-    r = requests.get(f"{SITE}/wp-json/wp/v2/posts", params={"per_page": 10, "_embed": "wp:featuredmedia,wp:term"}, headers=UA, timeout=30)
+    """All published posts (id + date only), every page."""
+    out, page = [], 1
+    while True:
+        r = requests.get(f"{SITE}/wp-json/wp/v2/posts", params={"per_page": 100, "page": page, "_fields": "id,date"},
+                         headers=UA, timeout=30)
+        if r.status_code == 400:
+            break
+        r.raise_for_status()
+        out += r.json()
+        if page >= int(r.headers.get("X-WP-TotalPages", "1")):
+            break
+        page += 1
+    return out
+
+
+def fetch_post(pid):
+    r = requests.get(f"{SITE}/wp-json/wp/v2/posts/{pid}", params={"_embed": "wp:featuredmedia,wp:term"}, headers=UA, timeout=30)
     r.raise_for_status()
     return r.json()
 
@@ -717,8 +733,13 @@ def fb_upload(path, description):
 # ------------------------------------------------------------------ main
 def main():
     state = json.loads(STATE.read_text()) if STATE.exists() else {"done": {}}
-    posts = sorted(fetch_posts(), key=lambda p: p["date"])
-    todo = [p for p in posts if str(p["id"]) not in state["done"] and (not START_AFTER or p["date"] >= START_AFTER)][:MAX_PER_RUN]
+    posts = [p for p in fetch_posts() if str(p["id"]) not in state["done"] and (not START_AFTER or p["date"] >= START_AFTER)]
+    # brand-new blogs (last 2 days) first, newest first; then the old backlog, oldest first
+    recent = (datetime.datetime.utcnow() + datetime.timedelta(hours=5, minutes=30) - datetime.timedelta(days=2)).isoformat()
+    new_p = sorted([p for p in posts if p["date"] >= recent], key=lambda p: p["date"], reverse=True)
+    old_p = sorted([p for p in posts if p["date"] < recent], key=lambda p: p["date"])
+    todo = [fetch_post(p["id"]) for p in (new_p + old_p)[:MAX_PER_RUN]]
+    print(f"{len(posts)} blogs still waiting for a video")
     if not todo:
         print("No new posts.")
         return
