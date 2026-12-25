@@ -91,9 +91,18 @@ Rules:
   say (ONE Hindi sentence, max 16 words) and photo (2-3 English words to search a stock photo for this point).
 - cta: 1 short Hindi sentence telling people the full guide link is in bio / description and to follow.
 - Total spoken words about 70-110. No phone numbers, no prices that are not in the post.
-- Also: label (English, max 4 words, e.g. "5 Quick Tips"), yt_title (Hinglish or Hindi, max 80 chars, catchy, include
-  the main keyword), caption (Hinglish, 2-3 short lines for Instagram/Facebook), hashtags (8-12, each starting with #).
-Return only JSON with keys: hook, hook_photo, label, points [{{text, say, photo}}], cta, yt_title, caption, hashtags.
+- Also: label (English, max 4 words, e.g. "5 Quick Tips"), caption (Hinglish, 2-3 short lines for Instagram/Facebook),
+  hashtags (8-12, each starting with #, most relevant first).
+- YouTube SEO:
+  * yt_title: max 70 characters. START with the exact main search phrase Indians type on YouTube for this topic
+    (English or Hinglish, e.g. "News Website Kaise Banaye"), then " | " and a short Hindi benefit. No emojis, no ALL CAPS,
+    no clickbait that the video does not deliver.
+  * yt_intro: 2 sentences in Hinglish that contain the main search phrase in the first 10 words (shown in search results).
+  * yt_description: 150-220 words in Hinglish (Hindi in Devanagari + English keywords), explaining the topic in more depth
+    than the reel, naturally using the main phrase and 3-4 related phrases. Plain text, short paragraphs separated by \n\n.
+  * yt_keywords: 12-15 search phrases people would type (mix of English, Hinglish and Hindi), most important first.
+Return only JSON with keys: hook, hook_photo, label, points [{{text, say, photo}}], cta, caption, hashtags,
+yt_title, yt_intro, yt_description, yt_keywords.
 
 Title: {title}
 Summary: {excerpt}
@@ -655,10 +664,10 @@ def youtube():
 
 def yt_upload(yt, path, title, description, tags):
     from googleapiclient.http import MediaFileUpload
-    body = {"snippet": {"title": title[:100], "description": description[:4900], "tags": tags[:15], "categoryId": "27",
+    body = {"snippet": {"title": title[:100], "description": description[:4900], "tags": tags[:30], "categoryId": "27",
                         "defaultLanguage": LANG, "defaultAudioLanguage": "hi" if LANG == "hi" else "en-IN"},
             "status": {"privacyStatus": PRIVACY, "selfDeclaredMadeForKids": False,
-                       "containsSyntheticMedia": os.environ.get("YT_SYNTHETIC", "1") == "1"}}
+                       "containsSyntheticMedia": os.environ.get("YT_SYNTHETIC", "0") == "1"}}
     req = yt.videos().insert(part="snippet,status", body=body, media_body=MediaFileUpload(str(path), chunksize=-1, resumable=True))
     resp = None
     while resp is None:
@@ -728,13 +737,30 @@ def main():
         tags_h = [h if h.startswith("#") else "#" + h for h in plan.get("hashtags", [])][:10]
         hashtags = " ".join(tags_h + ["#RamaTechUltimate", "#DigitalMarketing", "#Shorts"])
         caption = f"{plan.get('caption') or plan['title']}\n\n📖 पूरी गाइड: link in bio\n\n{hashtags}"
-        desc = (f"{plan.get('caption') or plan['excerpt']}\n\n📖 पूरी गाइड पढ़ें: {link}\n\n"
-                f"Rama Tech Ultimate – Website Design & Digital Marketing Agency, New Delhi\n"
-                f"🌐 {SITE}\n📞 WhatsApp: +91 93108 41710\n\n{hashtags}")
-        yt_title = (plan.get("yt_title") or plan["title"])[:90]
+        no_s = [h for h in tags_h if h.lower() != "#shorts"]
+        yt_tags_h = no_s[:3] + ["#Shorts"]
+        point_lines = "\n".join(f"✅ {pt.get('text', '')} – {pt.get('say', '')}" for pt in plan.get("points", []))
+        intro = plan.get("yt_intro") or plan.get("caption") or plan["excerpt"]
+        long_d = plan.get("yt_description") or plan["excerpt"]
+        keywords = [k.strip() for k in plan.get("yt_keywords", []) if isinstance(k, str) and k.strip()]
+        desc = (f"{intro}\n\n📖 पूरी गाइड पढ़ें: {link}\n\n"
+                f"🎯 इस Short में आप जानेंगे:\n{point_lines}\n\n"
+                f"📝 {plan['title']}\n{long_d}\n\n"
+                + (f"🔎 Related searches: {', '.join(keywords[:12])}\n\n" if keywords else "")
+                + "🏢 Rama Tech Ultimate – Website Design & Digital Marketing Agency, New Delhi\n"
+                "हम छोटे business, startups, schools, clinics और coaches के लिए website design, SEO, "
+                "Google Ads, social media marketing और news portal development करते हैं।\n\n"
+                f"🌐 Website: {SITE}\n📞 WhatsApp: +91 93108 41710\n"
+                "🔔 ऐसी और digital marketing tips के लिए channel subscribe करें!\n\n"
+                f"{' '.join(yt_tags_h)} {' '.join(no_s[3:])} #RamaTechUltimate #DigitalMarketing")
+        yt_title = (plan.get("yt_title") or plan["title"]).strip()[:85]
         if "#shorts" not in yt_title.lower():
-            yt_title = yt_title[:91] + " #Shorts"
-        tags = ["Rama Tech Ultimate", "digital marketing hindi", "website design", "SEO", "India"] + [t.strip("#") for t in tags_h][:8]
+            yt_title = yt_title + " #Shorts"
+        tags, total = [], 0
+        for t in keywords + [t.strip("#") for t in tags_h] + ["Rama Tech Ultimate", "digital marketing hindi",
+                                                               "website design", "SEO"]:
+            if t.lower() not in [x.lower() for x in tags] and total + len(t) + 3 < 480:
+                tags.append(t); total += len(t) + 3
         entry = {"title": plan["title"], "link": link}
         if DRY_RUN:
             Path("out").mkdir(exist_ok=True)
