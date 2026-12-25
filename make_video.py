@@ -113,22 +113,25 @@ Post: {text}"""
         models = [m for m in models if m in found or m == os.environ.get("GEMINI_MODEL")] + [m for m in found if m not in models]
     except Exception as e:
         print("Gemini model list failed:", e)
-    for model in models[:6]:
-        try:
-            r = requests.post(f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
-                              params={"key": GEMINI_KEY}, json=body, timeout=120)
-            if r.status_code != 200:
-                last.append(f"{model}: {r.status_code} {r.text[:120]}")
-                continue
-            raw = r.json()["candidates"][0]["content"]["parts"][0]["text"]
-            plan = json.loads(raw[raw.find("{"):raw.rfind("}") + 1])
-            plan["points"] = [{"text": str(x.get("text", ""))[:60], "say": str(x.get("say", "")), "photo": str(x.get("photo", ""))}
-                              for x in plan.get("points", []) if x.get("text")][:5]
-            if plan["points"] and plan.get("hook"):
-                print("script by", model)
-                return plan
-        except Exception as e:
-            last.append(f"{model}: {e}")
+    for rnd in range(3):  # models are often busy (503): retry a few times
+        if rnd:
+            time.sleep(25 * rnd)
+        for model in models[:8]:
+            try:
+                r = requests.post(f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
+                                  params={"key": GEMINI_KEY}, json=body, timeout=120)
+                if r.status_code != 200:
+                    last.append(f"{model}: {r.status_code} {r.text[:120]}")
+                    continue
+                raw = r.json()["candidates"][0]["content"]["parts"][0]["text"]
+                plan = json.loads(raw[raw.find("{"):raw.rfind("}") + 1])
+                plan["points"] = [{"text": str(x.get("text", ""))[:60], "say": str(x.get("say", "")), "photo": str(x.get("photo", ""))}
+                                  for x in plan.get("points", []) if x.get("text")][:5]
+                if plan["points"] and plan.get("hook"):
+                    print("script by", model)
+                    return plan
+            except Exception as e:
+                last.append(f"{model}: {e}")
     print("Gemini unavailable, using translation:", " | ".join(last)[:900])
     return None
 
