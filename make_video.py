@@ -25,6 +25,7 @@ START_AFTER = os.environ.get("START_AFTER", "")
 GEMINI_KEY = os.environ.get("GEMINI_API_KEY", "")
 GEMINI_MODELS = [m for m in [os.environ.get("GEMINI_MODEL", ""), "gemini-flash-latest", "gemini-3.6-flash", "gemini-2.5-flash"] if m]
 PEXELS_KEY = os.environ.get("PEXELS_API_KEY", "")
+PIXABAY_KEY = os.environ.get("PIXABAY_API_KEY", "")
 IG_USER = os.environ.get("IG_USER_ID", "")
 IG_TOKEN = os.environ.get("IG_ACCESS_TOKEN", "")
 FB_PAGE = os.environ.get("FB_PAGE_ID", "")
@@ -315,6 +316,41 @@ def pexels_photo(query):
     return None
 
 
+def pixabay_photo(query):
+    if not PIXABAY_KEY or not query:
+        return None
+    try:
+        r = requests.get("https://pixabay.com/api/", params={"key": PIXABAY_KEY, "q": query[:90], "image_type": "photo",
+                                                            "orientation": "horizontal", "safesearch": "true", "per_page": 10}, timeout=30)
+        for h in r.json().get("hits", []):
+            if ("pb", h["id"]) in _used:
+                continue
+            _used.add(("pb", h["id"]))
+            return load_img(h.get("largeImageURL") or h["webformatURL"])
+    except Exception as e:
+        print("pixabay skipped:", e)
+    return None
+
+
+def openverse_photo(query):
+    """Public-domain / CC0 photos, no key needed."""
+    if not query:
+        return None
+    try:
+        r = requests.get("https://api.openverse.org/v1/images/", headers=UA,
+                         params={"q": query[:80], "license": "cc0,pdm", "page_size": 10, "aspect_ratio": "wide"}, timeout=30)
+        for h in r.json().get("results", []):
+            if ("ov", h["id"]) in _used or (h.get("width") or 0) < 800:
+                continue
+            _used.add(("ov", h["id"]))
+            im = load_img(h["url"])
+            if im is not None:
+                return im
+    except Exception as e:
+        print("openverse skipped:", e)
+    return None
+
+
 def pexels_video(query, work, tag):
     if not PEXELS_KEY or not query:
         return None
@@ -551,9 +587,12 @@ def build_reel(p, plan, work):
     # pictures: hook = featured image; points = Pexels photo per point, else blog images, else featured image
     pics = []
     for k, x in enumerate(pts):
-        pic = pexels_photo(x.get("photo") or x["text"])
+        q = x.get("photo") or x["text"]
+        pic = pexels_photo(q) or pixabay_photo(q)
         if pic is None and k < len(extra):
             pic = extra[k]
+        if pic is None:
+            pic = openverse_photo(q)
         pics.append(pic or cover)
     hook_pic = cover or pexels_photo(plan.get("hook_photo") or plan["title"])
     clips = [intro] if intro else []
