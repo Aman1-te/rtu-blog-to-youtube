@@ -461,7 +461,15 @@ def picture_layer(pic):
     img = Image.new("RGBA", (W, H), (0, 0, 0, 0))
     x0, y0, x1, y1 = IMG_BOX
     bw, bh = x1 - x0, y1 - y0
-    pic = ImageOps.fit(pic, (bw, bh), Image.LANCZOS)
+    r_box, r_pic = bw / bh, pic.width / pic.height
+    if abs(r_pic - r_box) / r_box < 0.12:
+        pic = ImageOps.fit(pic, (bw, bh), Image.LANCZOS)
+    else:  # show the whole picture (no cropping) on a blurred copy of itself
+        bg = ImageOps.fit(pic, (bw // 4, bh // 4)).filter(ImageFilter.GaussianBlur(8)).resize((bw, bh))
+        bg = Image.blend(bg, Image.new("RGB", (bw, bh), NAVY), 0.35)
+        fitted = ImageOps.contain(pic, (bw, bh), Image.LANCZOS)
+        bg.paste(fitted, ((bw - fitted.width) // 2, (bh - fitted.height) // 2))
+        pic = bg
     m = Image.new("L", (bw, bh), 0)
     ImageDraw.Draw(m).rounded_rectangle([0, 0, bw - 1, bh - 1], 34, fill=255)
     sh = Image.new("RGBA", (bw + 80, bh + 80), (0, 0, 0, 0))
