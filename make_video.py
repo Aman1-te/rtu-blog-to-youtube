@@ -70,7 +70,7 @@ def build_script(p):
         scenes.append((head, narration.strip(), points))
         if len(scenes) >= 7:
             break
-    end = ("Read the full guide using the link in the description." if Path("assets/outro.mp4").exists() else
+    end = ("Read the full guide using the link in the description." if any(Path("assets/outro").glob("*.mp4")) else
            "Want this done for your business? Visit Rama Tech Ultimate dot com, or WhatsApp us. Read the full guide "
            "using the link in the description. Subscribe for more digital marketing tips.")
     scenes.append(("Read the full guide", end, ["Link in the description", "ramatechultimate.com"]))
@@ -161,7 +161,12 @@ def duration(path):
     return float(out.strip())
 
 
-INTRO, OUTRO = Path("assets/intro.mp4"), Path("assets/outro.mp4")
+def _clip(folder):
+    found = sorted(Path("assets", folder).glob("*.mp4"))
+    return found[0] if found else Path("assets", folder, "missing.mp4")
+
+
+INTRO, OUTRO = _clip("intro"), _clip("outro")
 
 
 def side_panel(W, H, lines):
