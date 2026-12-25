@@ -100,13 +100,25 @@ Summary: {excerpt}
 Post: {text}"""
     body = {"contents": [{"parts": [{"text": prompt}]}],
             "generationConfig": {"responseMimeType": "application/json", "temperature": 0.8}}
-    last = None
-    for model in GEMINI_MODELS:
+    last = []
+    models = list(GEMINI_MODELS)
+    try:
+        lm = requests.get("https://generativelanguage.googleapis.com/v1beta/models", params={"key": GEMINI_KEY, "pageSize": 200}, timeout=30)
+        if lm.status_code != 200:
+            print("Gemini model list error:", lm.status_code, lm.text[:200])
+        found = [m["name"].split("/")[-1] for m in lm.json().get("models", [])
+                 if "generateContent" in m.get("supportedGenerationMethods", []) and "flash" in m["name"]
+                 and not re.search(r"image|tts|audio|live|embed|thinking|exp", m["name"])]
+        found.sort(key=lambda n: ("lite" in n, "preview" in n, [-int(x) for x in re.findall(r"\d+", n)[:2]]))
+        models = [m for m in models if m in found or m == os.environ.get("GEMINI_MODEL")] + [m for m in found if m not in models]
+    except Exception as e:
+        print("Gemini model list failed:", e)
+    for model in models[:6]:
         try:
             r = requests.post(f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
                               params={"key": GEMINI_KEY}, json=body, timeout=120)
             if r.status_code != 200:
-                last = f"{model}: {r.status_code}"
+                last.append(f"{model}: {r.status_code} {r.text[:120]}")
                 continue
             raw = r.json()["candidates"][0]["content"]["parts"][0]["text"]
             plan = json.loads(raw[raw.find("{"):raw.rfind("}") + 1])
@@ -116,8 +128,8 @@ Post: {text}"""
                 print("script by", model)
                 return plan
         except Exception as e:
-            last = f"{model}: {e}"
-    print("Gemini unavailable, using translation:", last)
+            last.append(f"{model}: {e}")
+    print("Gemini unavailable, using translation:", " | ".join(last)[:900])
     return None
 
 
