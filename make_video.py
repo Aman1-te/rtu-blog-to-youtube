@@ -267,6 +267,9 @@ def main():
     if not todo:
         print("No new posts.")
         return
+    if not DRY_RUN and not os.environ.get("YT_REFRESH_TOKEN"):
+        print("YouTube secrets not set yet - skipping upload.")
+        return
     yt = None if DRY_RUN else youtube()
     for p in todo:
         title, excerpt, scenes = build_script(p)
