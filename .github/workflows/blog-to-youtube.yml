@@ -1,4 +1,4 @@
-name: Blog to YouTube
+name: Blog to Reels
 
 on:
   schedule:
@@ -38,12 +38,14 @@ jobs:
           PEXELS_API_KEY: ${{ secrets.PEXELS_API_KEY }}
           IG_USER_ID: ${{ secrets.IG_USER_ID }}
           IG_ACCESS_TOKEN: ${{ secrets.IG_ACCESS_TOKEN }}
+          FB_PAGE_ID: ${{ secrets.FB_PAGE_ID }}
+          FB_PAGE_TOKEN: ${{ secrets.FB_PAGE_TOKEN }}
           VIDEO_LANG: hi
           TTS_VOICE: hi-IN-MadhurNeural
-          MAKE_REEL: "1"
+          TTS_RATE: "+22%"
+          MAX_SECONDS: "58"
           SITE_URL: https://ramatechultimate.com
           MAX_PER_RUN: "1"
-          MAKE_SHORTS: "0"
           YT_PRIVACY: public
           YT_SYNTHETIC: "1"
           DRY_RUN: ${{ github.event.inputs.dry_run || '0' }}
@@ -60,4 +62,4 @@ jobs:
           git config user.name "rtu-bot"
           git config user.email "bot@users.noreply.github.com"
           git add state.json
-          git diff --cached --quiet || (git commit -m "Uploaded new blog videos" && git push)
+          git diff --cached --quiet || (git commit -m "Uploaded new blog reels" && git push)
