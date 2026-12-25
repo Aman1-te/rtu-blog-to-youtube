@@ -50,7 +50,7 @@ jobs:
           SITE_URL: https://ramatechultimate.com
           MAX_PER_RUN: "1"
           YT_PRIVACY: public
-          YT_SYNTHETIC: "1"
+          YT_SYNTHETIC: "0"
           DRY_RUN: ${{ github.event.inputs.dry_run || '0' }}
         run: python make_video.py
       - name: Keep test video (dry run only)
