@@ -26,8 +26,10 @@ jobs:
         with:
           python-version: "3.12"
       - name: Install tools
+        timeout-minutes: 8
         run: |
-          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg fonts-dejavu-core fonts-noto-core
+          for i in 1 2 3; do timeout 150 sudo apt-get install -y -qq --no-install-recommends ffmpeg fonts-dejavu-core fonts-noto-core && break || (timeout 120 sudo apt-get update -qq; sleep 5); done
+          ffmpeg -version | head -1
           pip install -q -r requirements.txt
       - name: Make and upload videos
         env:
