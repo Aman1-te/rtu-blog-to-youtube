@@ -120,18 +120,42 @@ Post: {text}"""
     return None
 
 
+def _tr_one(t):
+    errs = []
+    try:
+        r = requests.get("https://translate.googleapis.com/translate_a/single",
+                         params={"client": "gtx", "sl": "en", "tl": LANG, "dt": "t", "q": t}, headers=UA, timeout=30)
+        r.raise_for_status()
+        out = "".join(seg[0] for seg in r.json()[0] if seg and seg[0])
+        if out and DEV.search(out):
+            return out
+        errs.append("gtx: no hindi")
+    except Exception as e:
+        errs.append(f"gtx: {e}")
+    try:
+        from deep_translator import GoogleTranslator
+        out = GoogleTranslator(source="en", target=LANG).translate(t)
+        if out and DEV.search(out):
+            return out
+        errs.append("deep: no hindi")
+    except Exception as e:
+        errs.append(f"deep: {e}")
+    try:
+        r = requests.get("https://api.mymemory.translated.net/get", params={"q": t[:480], "langpair": f"en|{LANG}"}, timeout=30)
+        out = r.json()["responseData"]["translatedText"]
+        if out and DEV.search(out):
+            return out
+        errs.append("mymemory: no hindi")
+    except Exception as e:
+        errs.append(f"mymemory: {e}")
+    print("translate failed:", "; ".join(errs)[:300])
+    return t
+
+
 def translate(texts):
     if LANG == "en":
         return texts
-    from deep_translator import GoogleTranslator
-    tr = GoogleTranslator(source="en", target=LANG)
-    out = []
-    for t in texts:
-        try:
-            out.append(tr.translate(t) if t else t)
-        except Exception:
-            out.append(t)
-    return out
+    return [_tr_one(t) if t else t for t in texts]
 
 
 def fallback_plan(p, title, excerpt):
