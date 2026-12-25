@@ -2,7 +2,7 @@ name: Blog to Reels
 
 on:
   schedule:
-    - cron: "17 */4 * * *"   # every 4 hours
+    - cron: "17 0,3,5,8,11,13,16,19,21 * * *"   # 9 times a day (UTC)
   workflow_dispatch:
     inputs:
       dry_run:
