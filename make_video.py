@@ -290,6 +290,8 @@ def main():
         tags = [category, "Rama Tech Ultimate", "digital marketing", "website design", "SEO", "India"] + title.split(":")[0].split()[:6]
         entry = {"title": title, "link": link}
         if DRY_RUN:
+            Path("out").mkdir(exist_ok=True)
+            subprocess.run(["cp", long_mp4, f"out/{p['id']}.mp4"], check=True)
             entry["file"] = long_mp4
             print("DRY RUN made", long_mp4, f"{duration(long_mp4):.0f}s")
         else:
