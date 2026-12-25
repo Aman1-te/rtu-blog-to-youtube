@@ -1,24 +1,24 @@
-"""Rama Tech Ultimate: blog post -> Hindi narrated video -> YouTube (+ Instagram Reel).
+"""Rama Tech Ultimate: blog post -> 30-60 second Hindi Reel (9:16) -> YouTube Shorts, Instagram, Facebook.
 
 Runs on GitHub Actions. For every newly published blog post it:
-  1. writes a short Hindi video script (Gemini if GEMINI_API_KEY is set, otherwise Google Translate),
-  2. picks stock footage per scene (Pexels if PEXELS_API_KEY is set, otherwise animated backgrounds),
-  3. renders scenes with animated text, bullet points that appear with the voice, and Hindi captions,
-  4. adds the presenter intro/outro clips, optional background music,
-  5. uploads a 16:9 video to YouTube and a 9:16 Reel to Instagram (each only if its secrets exist).
+  1. writes a short Hindi reel script (Gemini if GEMINI_API_KEY is set, otherwise Google Translate),
+  2. picks a picture for every point (Pexels if PEXELS_API_KEY is set, otherwise the blog's own images),
+  3. renders: presenter intro -> hook slide -> one fast "key points" slide -> presenter outro,
+     with Hindi voice, Hindi captions and animated point cards,
+  4. uploads it to YouTube Shorts, Instagram Reels and the Facebook Page (each only if its secrets exist).
 """
 import asyncio, html, io, json, os, random, re, subprocess, tempfile, time
 from pathlib import Path
 
 import requests
-from PIL import Image, ImageDraw, ImageFilter, ImageFont
+from PIL import Image, ImageDraw, ImageFilter, ImageFont, ImageOps
 
 SITE = os.environ.get("SITE_URL", "https://ramatechultimate.com").rstrip("/")
 VOICE = os.environ.get("TTS_VOICE", "hi-IN-MadhurNeural")
+RATE = os.environ.get("TTS_RATE", "+22%")
 LANG = os.environ.get("VIDEO_LANG", "hi")
+MAX_SECONDS = float(os.environ.get("MAX_SECONDS", "58"))   # whole reel incl. intro/outro
 MAX_PER_RUN = int(os.environ.get("MAX_PER_RUN", "1"))
-MAKE_SHORTS = os.environ.get("MAKE_SHORTS", "0") == "1"   # also upload the 9:16 version to YouTube Shorts
-MAKE_REEL = os.environ.get("MAKE_REEL", "1") == "1"       # build the 9:16 version (for Instagram)
 PRIVACY = os.environ.get("YT_PRIVACY", "public")
 DRY_RUN = os.environ.get("DRY_RUN", "0") == "1"
 START_AFTER = os.environ.get("START_AFTER", "")
@@ -27,9 +27,12 @@ GEMINI_MODELS = [m for m in [os.environ.get("GEMINI_MODEL", ""), "gemini-flash-l
 PEXELS_KEY = os.environ.get("PEXELS_API_KEY", "")
 IG_USER = os.environ.get("IG_USER_ID", "")
 IG_TOKEN = os.environ.get("IG_ACCESS_TOKEN", "")
-IG_VER = os.environ.get("IG_API_VERSION", "v25.0")
+FB_PAGE = os.environ.get("FB_PAGE_ID", "")
+FB_TOKEN = os.environ.get("FB_PAGE_TOKEN", "") or IG_TOKEN
+META_VER = os.environ.get("META_API_VERSION", "v25.0")
 STATE = Path("state.json")
-UA = {"User-Agent": "RTU-Video-Bot/2.0"}
+UA = {"User-Agent": "RTU-Video-Bot/3.0"}
+W, H = 1080, 1920
 
 NAVY, BLUE, ORANGE, WHITE, LIGHT = (11, 31, 68), (19, 84, 196), (255, 140, 26), (255, 255, 255), (226, 234, 248)
 FONT_DIRS = ["/usr/share/fonts/truetype/noto", "/usr/share/fonts/truetype/dejavu"]
@@ -62,7 +65,7 @@ def duration(path):
     return float(out.strip())
 
 
-# ------------------------------------------------------------------ content
+# ------------------------------------------------------------------ script
 def clean(t):
     t = re.sub(r"<[^>]+>", " ", t or "")
     return re.sub(r"\s+", " ", html.unescape(t)).strip()
@@ -74,52 +77,28 @@ def fetch_posts():
     return r.json()
 
 
-def outline_from_html(p):
-    """Basic English outline straight from the post: [(heading, [points])]."""
-    body = p["content"]["rendered"]
-    parts = re.split(r"<h2[^>]*>(.*?)</h2>", body, flags=re.S)
-    out = []
-    for i in range(1, len(parts) - 1, 2):
-        head = clean(parts[i])
-        if re.search(r"faq|frequently|conclusion", head, re.I):
-            continue
-        sec = parts[i + 1]
-        pts = [clean(x) for x in re.findall(r"<li[^>]*>(.*?)</li>", sec, re.S)]
-        pts = pts or [clean(x) for x in re.findall(r"<h3[^>]*>(.*?)</h3>", sec, re.S)]
-        pts = [(b.split(":")[0] if ":" in b[:60] else b) for b in pts]
-        pts = [" ".join(b.split()[:9]) for b in pts if b][:4]
-        if not pts:
-            paras = [clean(x) for x in re.findall(r"<p[^>]*>(.*?)</p>", sec, re.S)]
-            if paras:
-                pts = [" ".join(re.split(r"(?<=[.!?])\s", paras[0])[0].split()[:10])]
-        out.append((head, pts))
-        if len(out) >= 5:
-            break
-    return out
-
-
 def gemini_plan(p, title, excerpt):
     text = clean(p["content"]["rendered"])[:7000]
-    prompt = f"""You write scripts for short, engaging YouTube explainer videos for "Rama Tech Ultimate", a web design and
-digital marketing agency in New Delhi. Turn this blog post into a video script.
+    prompt = f"""You write 30-50 second Instagram Reel / YouTube Shorts scripts for "Rama Tech Ultimate", a web design and
+digital marketing agency in New Delhi. Turn this blog post into one fast, punchy reel script.
 
 Rules:
-- Narration language: simple, friendly, conversational Hindi in Devanagari script, the way a young Indian expert talks.
+- Narration: energetic, conversational Hindi in Devanagari, like a young Indian expert talking fast to camera.
   Keep common English tech words in English (Latin script): website, SEO, Google Ads, Instagram, leads, etc.
-- 4 to 6 scenes after the hook. Each scene: a short English heading (max 6 words), 2-4 short English on-screen points
-  (max 7 words each), and narration = one Hindi sentence introducing the heading followed by exactly one Hindi
-  sentence per point (so len(narration) == len(points) + 1). Each sentence under 25 words.
-- "visual" = 2-4 English words to search stock video footage for that scene (people, offices, phones, shops, etc.).
-- Total narration about 60-110 seconds when spoken. No phone numbers, no prices you cannot see in the post.
-- Return only JSON with keys: hook (Hindi, 1-2 sentences that make people keep watching), hook_visual,
-  scenes [{{heading, points, narration, visual}}], yt_title (Hinglish or Hindi, max 90 chars, catchy, include the main keyword),
-  description (Hindi, 2-3 sentences), hashtags (6-10 items, each starting with #), reel_caption (Hinglish, 2-3 short lines).
+- hook: 1 short Hindi sentence (max 14 words) that makes people stop scrolling (a question or a surprising fact).
+- points: 4 or 5 of the most useful takeaways. Each has text (English, max 5 words, shown on screen),
+  say (ONE Hindi sentence, max 16 words) and photo (2-3 English words to search a stock photo for this point).
+- cta: 1 short Hindi sentence telling people the full guide link is in bio / description and to follow.
+- Total spoken words about 70-110. No phone numbers, no prices that are not in the post.
+- Also: label (English, max 4 words, e.g. "5 Quick Tips"), yt_title (Hinglish or Hindi, max 80 chars, catchy, include
+  the main keyword), caption (Hinglish, 2-3 short lines for Instagram/Facebook), hashtags (8-12, each starting with #).
+Return only JSON with keys: hook, hook_photo, label, points [{{text, say, photo}}], cta, yt_title, caption, hashtags.
 
 Title: {title}
 Summary: {excerpt}
 Post: {text}"""
     body = {"contents": [{"parts": [{"text": prompt}]}],
-            "generationConfig": {"responseMimeType": "application/json", "temperature": 0.7}}
+            "generationConfig": {"responseMimeType": "application/json", "temperature": 0.8}}
     last = None
     for model in GEMINI_MODELS:
         try:
@@ -130,17 +109,12 @@ Post: {text}"""
                 continue
             raw = r.json()["candidates"][0]["content"]["parts"][0]["text"]
             plan = json.loads(raw[raw.find("{"):raw.rfind("}") + 1])
-            scenes = []
-            for s in plan["scenes"]:
-                pts = [str(x) for x in s.get("points", [])][:4]
-                nar = [str(x) for x in s.get("narration", [])]
-                if len(nar) < len(pts) + 1:
-                    nar += [""] * (len(pts) + 1 - len(nar))
-                scenes.append({"heading": s["heading"], "points": pts, "narration": nar[:len(pts) + 1], "visual": s.get("visual", "")})
-            plan["scenes"] = scenes[:6]
-            print("script by", model)
-            return plan
-        except Exception as e:  # try the next model
+            plan["points"] = [{"text": str(x.get("text", ""))[:60], "say": str(x.get("say", "")), "photo": str(x.get("photo", ""))}
+                              for x in plan.get("points", []) if x.get("text")][:5]
+            if plan["points"] and plan.get("hook"):
+                print("script by", model)
+                return plan
+        except Exception as e:
             last = f"{model}: {e}"
     print("Gemini unavailable, using translation:", last)
     return None
@@ -161,25 +135,35 @@ def translate(texts):
 
 
 def fallback_plan(p, title, excerpt):
-    scenes = []
-    for head, pts in outline_from_html(p):
-        eng = [head + "."] + [x.rstrip(".") + "." for x in pts]
-        scenes.append({"heading": head, "points": pts, "narration": translate(eng), "visual": head})
-    hook = translate([f"{title}. {excerpt}"])[0]
-    return {"hook": hook, "hook_visual": title, "scenes": scenes, "yt_title": title, "description": excerpt,
-            "hashtags": [], "reel_caption": title}
+    body = p["content"]["rendered"]
+    parts = re.split(r"<h2[^>]*>(.*?)</h2>", body, flags=re.S)
+    pts = []
+    for i in range(1, len(parts) - 1, 2):
+        head = clean(parts[i])
+        if re.search(r"faq|frequently|conclusion|price|cost", head, re.I):
+            continue
+        sec = parts[i + 1]
+        first = [clean(x) for x in re.findall(r"<li[^>]*>(.*?)</li>", sec, re.S)][:1]
+        if not first:
+            paras = [clean(x) for x in re.findall(r"<p[^>]*>(.*?)</p>", sec, re.S)]
+            first = [re.split(r"(?<=[.!?])\s", paras[0])[0]] if paras else []
+        say_en = head + (": " + first[0].split(":")[0] if first else "")
+        pts.append({"text": " ".join(head.split()[:5]), "say_en": " ".join(say_en.split()[:18]), "photo": head})
+        if len(pts) >= 5:
+            break
+    tr = translate([excerpt] + [x["say_en"] for x in pts])
+    for x, s in zip(pts, tr[1:]):
+        x["say"] = s
+    return {"hook": tr[0], "hook_photo": title, "label": f"{len(pts)} Key Points", "points": pts,
+            "cta": "पूरी गाइड का link description और bio में है। ऐसी और tips के लिए follow कीजिए।",
+            "yt_title": title, "caption": title, "hashtags": []}
 
 
 def make_plan(p):
     title = clean(p["title"]["rendered"])
     excerpt = clean(p["excerpt"]["rendered"])
     plan = (gemini_plan(p, title, excerpt) if GEMINI_KEY else None) or fallback_plan(p, title, excerpt)
-    end = {"hi": "पूरी गाइड का link description में है। ऐसी और tips के लिए channel subscribe कीजिए।"}.get(
-        LANG, "Read the full guide using the link in the description, and subscribe for more tips.")
-    plan["scenes"] = [{"heading": title, "points": [], "narration": [plan.get("hook") or title],
-                       "visual": plan.get("hook_visual") or title, "title": True}] + plan["scenes"] + \
-                     [{"heading": "Read the full guide", "points": ["Link in the description", "ramatechultimate.com"],
-                       "narration": [end, "", ""], "visual": "laptop website", "end": True}]
+    plan.setdefault("cta", "पूरी गाइड का link bio में है। ऐसी और tips के लिए follow कीजिए।")
     plan["title"], plan["excerpt"] = title, excerpt
     return plan
 
@@ -189,7 +173,7 @@ async def _tts(text, out):
     import edge_tts
     words = []
     with open(out, "wb") as f:
-        async for ch in edge_tts.Communicate(text, VOICE, rate="+4%", boundary="WordBoundary").stream():
+        async for ch in edge_tts.Communicate(text, VOICE, rate=RATE, boundary="WordBoundary").stream():
             if ch["type"] == "audio":
                 f.write(ch["data"])
             elif ch["type"] == "WordBoundary":
@@ -207,39 +191,37 @@ def tts(text, out):
     raise RuntimeError("TTS failed")
 
 
-def scene_audio(narr, work, tag):
-    """Speak each narration line; return (audio path, [start time of each line], [(start, end, words)])."""
-    gap = 0.25
-    sil = work / "sil.mp3"
-    if not sil.exists():
-        run(["ffmpeg", "-y", "-f", "lavfi", "-i", "anullsrc=r=24000:cl=mono", "-t", str(gap), "-c:a", "libmp3lame", "-b:a", "48k", str(sil)])
-    files, starts, caps, t = [], [], [], 0.3
-    lead = work / "lead.mp3"
-    if not lead.exists():
-        run(["ffmpeg", "-y", "-f", "lavfi", "-i", "anullsrc=r=24000:cl=mono", "-t", "0.3", "-c:a", "libmp3lame", "-b:a", "48k", str(lead)])
-    files.append(lead)
-    for k, line in enumerate(narr):
-        starts.append(t)
-        if not line.strip():
-            continue
+def speak_lines(lines, work, tag):
+    """TTS every line once. Returns list of (mp3, duration, words)."""
+    out = []
+    for k, line in enumerate(lines):
         a = work / f"{tag}_{k}.mp3"
         words = tts(line, str(a))
-        d = duration(a)
+        out.append((a, duration(a), words))
+    return out
+
+
+def join_audio(parts, work, tag, gap=0.08, lead=0.12):
+    """Concatenate spoken lines; return audio path, start time of each line, caption chunks, total length."""
+    sil = work / f"gap_{gap}.mp3"
+    if not sil.exists():
+        run(["ffmpeg", "-y", "-f", "lavfi", "-i", "anullsrc=r=24000:cl=mono", "-t", str(gap), "-c:a", "libmp3lame", "-b:a", "48k", str(sil)])
+    ld = work / f"lead_{lead}.mp3"
+    if not ld.exists():
+        run(["ffmpeg", "-y", "-f", "lavfi", "-i", "anullsrc=r=24000:cl=mono", "-t", str(lead), "-c:a", "libmp3lame", "-b:a", "48k", str(ld)])
+    files, starts, caps, t = [ld], [], [], lead
+    for (a, d, words) in parts:
+        starts.append(t)
         if words:
             chunk, cs = [], None
             for (s, e, w) in words:
-                if cs is None:
-                    cs = s
+                cs = s if cs is None else cs
                 chunk.append(w)
-                if len(" ".join(chunk)) > 32:
+                if len(" ".join(chunk)) > 22:
                     caps.append((t + cs, t + e, " ".join(chunk)))
                     chunk, cs = [], None
             if chunk:
                 caps.append((t + cs, t + words[-1][1], " ".join(chunk)))
-        else:  # no word timings: spread the sentence evenly
-            parts = textwrap_words(line, 5)
-            for j, ptxt in enumerate(parts):
-                caps.append((t + d * j / len(parts), t + d * (j + 1) / len(parts), ptxt))
         files += [a, sil]
         t += d + gap
     lst = work / f"{tag}_list.txt"
@@ -249,64 +231,92 @@ def scene_audio(narr, work, tag):
     return out, starts, caps, duration(out)
 
 
-def textwrap_words(s, n):
-    w = s.split()
-    return [" ".join(w[i:i + n]) for i in range(0, len(w), n)] or [s]
-
-
 def ass_time(t):
     t = max(0, t)
     return f"{int(t // 3600)}:{int(t % 3600 // 60):02d}:{t % 60:05.2f}"
 
 
-def write_ass(caps, W, H, path):
-    vertical = H > W
-    fs = int(H * (0.036 if vertical else 0.05))
-    mv = int(H * (0.2 if vertical else 0.1))
+def write_ass(caps, path, top):
+    fs = 62
     head = (f"[Script Info]\nScriptType: v4.00+\nPlayResX: {W}\nPlayResY: {H}\nWrapStyle: 0\n\n[V4+ Styles]\n"
             "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, "
             "StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n"
-            f"Style: Cap,Noto Sans Devanagari,{fs},&H00FFFFFF,&H0000FFFF,&H64000000,&H64000000,-1,0,0,0,100,100,0,0,3,14,0,2,"
-            f"{int(W * 0.08)},{int(W * 0.08)},{mv},1\n\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n")
-    lines = [f"Dialogue: 0,{ass_time(s)},{ass_time(e + 0.15)},Cap,,0,0,0,,{txt.replace(chr(10), ' ')}" for s, e, txt in caps]
+            f"Style: Cap,Noto Sans Devanagari,{fs},&H0000E1FF,&H00FFFFFF,&H00000000,&H96000000,-1,0,0,0,100,100,0,0,1,5,3,8,"
+            f"60,60,{int(top)},1\n\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n")
+    caps = sorted(caps)
+    lines = []
+    for i, (s, e, txt) in enumerate(caps):
+        end = e + 0.12 if i + 1 == len(caps) else min(e + 0.12, caps[i + 1][0] - 0.01)
+        lines.append(f"Dialogue: 0,{ass_time(s)},{ass_time(end)},Cap,,0,0,0,,{{\\fad(60,0)}}{txt}")
     Path(path).write_text(head + "\n".join(lines) + "\n", encoding="utf-8")
 
 
-# ------------------------------------------------------------------ visuals
-def featured_image(p):
+# ------------------------------------------------------------------ pictures
+def load_img(url):
     try:
-        url = p["_embedded"]["wp:featuredmedia"][0]["source_url"]
-        return Image.open(io.BytesIO(requests.get(url, headers=UA, timeout=30).content)).convert("RGB")
+        return ImageOps.exif_transpose(Image.open(io.BytesIO(requests.get(url, headers=UA, timeout=30).content))).convert("RGB")
     except Exception:
         return None
+
+
+def featured_image(p):
+    try:
+        return load_img(p["_embedded"]["wp:featuredmedia"][0]["source_url"])
+    except Exception:
+        return None
+
+
+def post_images(p):
+    urls = re.findall(r'<img[^>]+src="([^"]+)"', p["content"]["rendered"])
+    imgs = [load_img(u) for u in urls[:6]]
+    return [i for i in imgs if i is not None and i.width >= 400]
 
 
 _used = set()
 
 
-def pexels_video(query, vertical, work, tag):
+def pexels_photo(query):
+    if not PEXELS_KEY or not query:
+        return None
+    try:
+        r = requests.get("https://api.pexels.com/v1/search", headers={"Authorization": PEXELS_KEY},
+                         params={"query": query, "per_page": 10, "orientation": "landscape"}, timeout=30)
+        for ph in r.json().get("photos", []):
+            if ph["id"] in _used:
+                continue
+            _used.add(ph["id"])
+            return load_img(ph["src"]["large"])
+    except Exception as e:
+        print("pexels skipped:", e)
+    return None
+
+
+def pexels_video(query, work, tag):
     if not PEXELS_KEY or not query:
         return None
     try:
         r = requests.get("https://api.pexels.com/videos/search", headers={"Authorization": PEXELS_KEY},
-                         params={"query": query, "orientation": "portrait" if vertical else "landscape", "per_page": 8, "size": "medium"}, timeout=30)
-        vids = [v for v in r.json().get("videos", []) if v["id"] not in _used and v.get("duration", 0) >= 5]
+                         params={"query": query, "orientation": "portrait", "per_page": 8, "size": "medium"}, timeout=30)
+        vids = [v for v in r.json().get("videos", []) if v.get("duration", 0) >= 5]
         if not vids:
             return None
-        v = vids[0]
-        _used.add(v["id"])
-        target = 1080 if vertical else 1920
-        files = [f for f in v["video_files"] if f.get("width") and f.get("file_type") == "video/mp4"]
-        files.sort(key=lambda f: abs((f["height"] if vertical else f["width"]) - target))
-        out = work / f"bg_{tag}.mp4"
-        with requests.get(files[0]["link"], stream=True, timeout=120) as dl:
-            with open(out, "wb") as fh:
-                for c in dl.iter_content(1 << 20):
-                    fh.write(c)
+        files = [f for f in vids[0]["video_files"] if f.get("height") and f.get("file_type") == "video/mp4"]
+        files.sort(key=lambda f: abs(f["height"] - 1920))
+        out = work / f"bgv_{tag}.mp4"
+        with requests.get(files[0]["link"], stream=True, timeout=120) as dl, open(out, "wb") as fh:
+            for c in dl.iter_content(1 << 20):
+                fh.write(c)
         return out
     except Exception as e:
-        print("pexels skipped:", e)
+        print("pexels video skipped:", e)
         return None
+
+
+# ------------------------------------------------------------------ layers
+PAD = 70
+IMG_BOX = (PAD, 290, W - PAD, 290 + int((W - 2 * PAD) * 0.74))     # picture panel
+CAP_TOP = IMG_BOX[3] + 26                                          # captions just under the picture
+CARDS_TOP = CAP_TOP + 200
 
 
 def wrap(draw, text, fnt, width):
@@ -325,7 +335,9 @@ def wrap(draw, text, fnt, width):
 
 
 def logo_image():
-    for f in sorted(Path("assets").iterdir()) if Path("assets").exists() else []:
+    if not Path("assets").exists():
+        return None
+    for f in sorted(Path("assets").iterdir()):
         if "logo" in f.name.lower() and f.suffix.lower() in (".png", ".jpg", ".jpeg", ".webp"):
             try:
                 im = Image.open(f).convert("RGBA")
@@ -339,142 +351,135 @@ def logo_image():
     return None
 
 
-def base_layer(W, H, sc, idx, total, cover, category):
-    """Shade + heading + footer + badge. Points are drawn on separate layers so they can appear one by one."""
-    vertical = H > W
+def base_layer(heading, tagline):
     img = Image.new("RGBA", (W, H), (0, 0, 0, 0))
     shade = Image.new("L", (W, H), 0)
     sd = ImageDraw.Draw(shade)
-    if vertical:
-        for y in range(H):
-            sd.line([(0, y), (W, y)], fill=int(150 + 70 * abs(y / H - 0.5) * 2))
-    else:
-        for x in range(W):
-            sd.line([(x, 0), (x, H)], fill=int(max(70, 235 - 190 * x / W)))
+    for y in range(H):
+        sd.line([(0, y), (W, y)], fill=int(150 + 80 * abs(y / H - 0.45)))
     img.paste(Image.new("RGBA", (W, H), NAVY + (255,)), (0, 0), shade)
     d = ImageDraw.Draw(img)
-    pad = int(W * (0.075 if vertical else 0.06))
-    d.rectangle([0, 0, W, int(H * 0.008)], fill=ORANGE + (255,))
-    fb = int(H * (0.04 if vertical else 0.06))
-    d.rectangle([0, H - fb, W, H], fill=BLUE + (255,))
-    ff = font(int(fb * 0.42), True)
-    d.text((pad, H - fb + int(fb * 0.27)), "RAMA TECH ULTIMATE  •  ramatechultimate.com", font=ff, fill=WHITE)
-    d.rectangle([0, H - fb - 6, int(W * (idx + 1) / total), H - fb], fill=ORANGE + (255,))
+    d.rectangle([0, 0, W, 12], fill=ORANGE + (255,))
     lg = logo_image()
     if lg is not None:
-        s = int(H * (0.06 if vertical else 0.1))
+        s = 120
         lg = lg.resize((s, int(s * lg.height / lg.width)))
-        img.alpha_composite(lg, (W - s - pad // 2, int(H * 0.03)))
-    y = int(H * (0.1 if vertical else 0.12))
-    text_w = W - 2 * pad if vertical or not (sc.get("title") and cover) else int(W * 0.46)
-    if sc.get("title"):
-        cf = font(int(H * (0.022 if vertical else 0.032)), True)
-        lab = (category or "Guide").upper()
-        tw = d.textlength(lab, font=cf)
-        d.rounded_rectangle([pad, y, pad + tw + 44, y + int(cf.size * 1.9)], 20, fill=ORANGE + (255,))
-        d.text((pad + 22, y + int(cf.size * 0.35)), lab, font=cf, fill=WHITE)
-        y += int(cf.size * 2.8)
-    hs = int(H * (0.045 if vertical else (0.07 if sc.get("title") else 0.068)))
-    hf = font(hs, True, sc["heading"])
-    for line in wrap(d, sc["heading"], hf, text_w)[:4]:
-        d.text((pad + 3, y + 3), line, font=hf, fill=(0, 0, 0, 120))
-        d.text((pad, y), line, font=hf, fill=WHITE)
-        y += int(hs * 1.22)
-    d.rectangle([pad, y + 8, pad + int(W * 0.08), y + 16], fill=ORANGE + (255,))
-    if sc.get("title") and cover is not None:
-        cw = int(W * (0.84 if vertical else 0.4))
-        ch = int(cw * cover.height / cover.width)
-        c = cover.resize((cw, ch)).convert("RGBA")
-        m = Image.new("L", (cw, ch), 0)
-        ImageDraw.Draw(m).rounded_rectangle([0, 0, cw, ch], 28, fill=255)
-        sh = Image.new("RGBA", (cw + 60, ch + 60), (0, 0, 0, 0))
-        ImageDraw.Draw(sh).rounded_rectangle([30, 40, cw + 30, ch + 40], 28, fill=(0, 0, 0, 140))
-        sh = sh.filter(ImageFilter.GaussianBlur(18))
-        x0 = (W - cw) // 2 if vertical else W - cw - int(pad * 0.9)
-        y0 = int(H * 0.42) if vertical else (H - ch) // 2 - int(H * 0.02)
-        img.alpha_composite(sh, (x0 - 30, y0 - 30))
-        img.paste(c, (x0, y0), m)
-    return img, y + int(H * 0.05)
+        img.alpha_composite(lg, (W - s - PAD + 10, 60))
+    tf = font(34, True, tagline)
+    tw = d.textlength(tagline.upper(), font=tf)
+    d.rounded_rectangle([PAD, 70, PAD + tw + 44, 70 + 62], 31, fill=ORANGE + (255,))
+    d.text((PAD + 22, 79), tagline.upper(), font=tf, fill=WHITE)
+    hf = font(52, True, heading)
+    y = 150
+    for line in wrap(d, heading, hf, W - 2 * PAD - 140)[:2]:
+        d.text((PAD + 3, y + 3), line, font=hf, fill=(0, 0, 0, 140))
+        d.text((PAD, y), line, font=hf, fill=WHITE)
+        y += 66
+    fb = 70
+    d.rectangle([0, H - fb, W, H], fill=BLUE + (255,))
+    ff = font(30, True)
+    d.text((PAD, H - fb + 18), "RAMA TECH ULTIMATE  •  ramatechultimate.com", font=ff, fill=WHITE)
+    return img
 
 
-def point_layers(W, H, points, y0):
-    vertical = H > W
-    pad = int(W * (0.075 if vertical else 0.06))
-    width = W - 2 * pad if vertical else int(W * 0.56)
-    bf = font(int(H * (0.03 if vertical else 0.045)), True)
-    layers, y = [], y0
-    for i, pt in enumerate(points):
-        img = Image.new("RGBA", (W, H), (0, 0, 0, 0))
-        d = ImageDraw.Draw(img)
-        bf = font(bf.size, True, pt)
-        lines = wrap(d, pt, bf, width - int(bf.size * 2.6))[:2]
-        h = int(bf.size * 1.3 * len(lines) + bf.size * 0.9)
-        d.rounded_rectangle([pad, y, pad + width, y + h], 22, fill=(255, 255, 255, 38), outline=(255, 255, 255, 70), width=2)
-        r = int(bf.size * 0.75)
-        cx, cy = pad + int(bf.size * 1.1), y + h // 2
-        d.ellipse([cx - r, cy - r, cx + r, cy + r], fill=ORANGE + (255,))
-        nf = font(int(bf.size * 0.9), True)
-        nw = d.textlength(str(i + 1), font=nf)
-        d.text((cx - nw / 2, cy - nf.size * 0.62), str(i + 1), font=nf, fill=WHITE)
-        ty = y + int(bf.size * 0.45)
-        for ln in lines:
-            d.text((pad + int(bf.size * 2.3), ty), ln, font=bf, fill=WHITE)
-            ty += int(bf.size * 1.3)
-        layers.append(img)
-        y += h + int(H * (0.022 if vertical else 0.03))
-        if y > H * (0.68 if vertical else 0.8):
-            break
-    return layers
+def picture_layer(pic):
+    img = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    x0, y0, x1, y1 = IMG_BOX
+    bw, bh = x1 - x0, y1 - y0
+    pic = ImageOps.fit(pic, (bw, bh), Image.LANCZOS)
+    m = Image.new("L", (bw, bh), 0)
+    ImageDraw.Draw(m).rounded_rectangle([0, 0, bw - 1, bh - 1], 34, fill=255)
+    sh = Image.new("RGBA", (bw + 80, bh + 80), (0, 0, 0, 0))
+    ImageDraw.Draw(sh).rounded_rectangle([40, 52, bw + 40, bh + 52], 34, fill=(0, 0, 0, 150))
+    img.alpha_composite(sh.filter(ImageFilter.GaussianBlur(20)), (x0 - 40, y0 - 40))
+    img.paste(pic.convert("RGBA"), (x0, y0), m)
+    ImageDraw.Draw(img).rounded_rectangle([x0, y0, x1 - 1, y1 - 1], 34, outline=ORANGE + (255,), width=5)
+    return img
 
 
-PALETTES = [("0x0b1f44", "0x1354c4", "0x2a0b44"), ("0x0b1f44", "0x0f766e", "0x1354c4"), ("0x1e1b4b", "0x1354c4", "0x0b1f44"),
-            ("0x0b1f44", "0x7c2d12", "0x1354c4")]
+def card_layer(i, text, y, active=True):
+    img = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    d = ImageDraw.Draw(img)
+    bf = font(50, True, text)
+    lines = wrap(d, text, bf, W - 2 * PAD - 130)[:2]
+    h = int(bf.size * 1.28 * len(lines) + 40)
+    d.rounded_rectangle([PAD, y, W - PAD, y + h], 24, fill=(255, 255, 255, 46), outline=(255, 255, 255, 90), width=2)
+    r = 30
+    cx, cy = PAD + 52, y + h // 2
+    d.ellipse([cx - r, cy - r, cx + r, cy + r], fill=ORANGE + (255,))
+    nf = font(36, True)
+    nw = d.textlength(str(i + 1), font=nf)
+    d.text((cx - nw / 2, cy - 25), str(i + 1), font=nf, fill=WHITE)
+    ty = y + 14
+    for ln in lines:
+        d.text((PAD + 110, ty), ln, font=bf, fill=WHITE)
+        ty += int(bf.size * 1.28)
+    return img, h
 
 
-def render_scene(sc, idx, total, W, H, work, cover, category, audio):
-    a_path, starts, caps, adur = audio
-    D = max(adur + 0.5, 3.0)
-    tag = f"{W}_{idx}"
-    vertical = H > W
-    base, y0 = base_layer(W, H, sc, idx, total, cover, category)
-    bp = work / f"base_{tag}.png"
-    base.save(bp)
-    pls = point_layers(W, H, sc["points"], y0)
+PALETTES = [("0x0b1f44", "0x1354c4", "0x2a0b44"), ("0x0b1f44", "0x0f766e", "0x1354c4"), ("0x1e1b4b", "0x1354c4", "0x7c2d12")]
+
+
+def render_scene(idx, heading, tagline, pics, pic_times, cards, card_times, audio, work, bg_query, max_len=None):
+    a_path, _, caps, adur = audio
+    D = adur + 0.35
+    if max_len:
+        D = min(D, max_len)
+    tag = f"s{idx}"
     inputs, filt = [], []
-    bg = pexels_video(sc.get("visual"), vertical, work, tag)
-    if bg:
-        inputs += ["-stream_loop", "-1", "-i", str(bg)]
-        filt.append(f"[0:v]scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H},setsar=1,fps=30,eq=saturation=0.9[bg]")
-    elif sc.get("title") and cover is not None:
-        blur = work / f"blur_{tag}.jpg"
-        cover.resize((W // 4, int(W / 4 * cover.height / cover.width))).filter(ImageFilter.GaussianBlur(6)).save(blur)
-        inputs += ["-loop", "1", "-framerate", "30", "-i", str(blur)]
-        filt.append(f"[0:v]scale={W * 2}:{H * 2}:force_original_aspect_ratio=increase,crop={W * 2}:{H * 2},"
-                    f"zoompan=z='min(zoom+0.0007,1.2)':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=1:s={W}x{H}:fps=30,setsar=1[bg]")
+    bgv = pexels_video(bg_query, work, tag)
+    if bgv:
+        inputs += ["-stream_loop", "-1", "-i", str(bgv)]
+        filt.append(f"[0:v]scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H},setsar=1,fps=30,boxblur=6:1[bg]")
     else:
         c0, c1, c2 = PALETTES[idx % len(PALETTES)]
-        inputs += ["-f", "lavfi", "-i", f"gradients=s={W}x{H}:c0={c0}:c1={c1}:c2={c2}:nb_colors=3:speed=0.015:rate=30:seed={idx + 3}"]
+        inputs += ["-f", "lavfi", "-i", f"gradients=s={W}x{H}:c0={c0}:c1={c1}:c2={c2}:nb_colors=3:speed=0.03:rate=30:seed={idx + 5}"]
         filt.append("[0:v]setsar=1[bg]")
-    inputs += ["-loop", "1", "-framerate", "30", "-t", f"{D:.2f}", "-i", str(bp)]
-    filt.append("[1:v]format=rgba,fade=in:st=0:d=0.5:alpha=1[l1];[bg][l1]overlay=x='min(0,-40+t*160)':y=0[v1]")
-    prev = "v1"
-    for k, layer in enumerate(pls):
-        lp = work / f"pt_{tag}_{k}.png"
-        layer.save(lp)
-        inputs += ["-loop", "1", "-framerate", "30", "-t", f"{D:.2f}", "-i", str(lp)]
-        T = starts[k + 1] if k + 1 < len(starts) else 0.4 + 0.8 * k
-        n = k + 2
-        filt.append(f"[{n}:v]format=rgba,fade=in:st={T:.2f}:d=0.45:alpha=1[p{k}];"
-                    f"[{prev}][p{k}]overlay=x='if(lt(t,{T:.2f}),0,min(0,-60+(t-{T:.2f})*240))':y=0[q{k}]")
-        prev = f"q{k}"
-    ass = work / f"cap_{tag}.ass"
-    write_ass(caps, W, H, ass)
-    na = len(inputs) // 2  # not exact for lavfi but audio index is computed below
+    n = 1
+
+    def add_png(im, name):
+        nonlocal n
+        p = work / f"{tag}_{name}.png"
+        im.save(p)
+        inputs.extend(["-loop", "1", "-framerate", "30", "-t", f"{D:.2f}", "-i", str(p)])
+        n += 1
+        return n - 1
+
+    b = add_png(base_layer(heading if cards else "", tagline), "base")
+    filt.append(f"[{b}:v]format=rgba,fade=in:st=0:d=0.3:alpha=1[l0];[bg][l0]overlay=0:0[v0]")
+    prev = "v0"
+    # pictures: each fades in over the previous one, with a small pop-in
+    for k, (pic, T) in enumerate(zip(pics, pic_times)):
+        j = add_png(picture_layer(pic), f"pic{k}")
+        filt.append(f"[{j}:v]format=rgba,fade=in:st={T:.2f}:d=0.3:alpha=1[pi{k}];"
+                    f"[{prev}][pi{k}]overlay=x=0:y='if(lt(t,{T:.2f}),0,max(0,40-(t-{T:.2f})*200))'[pv{k}]")
+        prev = f"pv{k}"
+    if not cards:  # hook slide: big title under the captions
+        im = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+        d = ImageDraw.Draw(im)
+        tf = font(76, True, heading)
+        ty = CARDS_TOP
+        for line in wrap(d, heading, tf, W - 2 * PAD)[:4]:
+            d.text((PAD + 4, ty + 4), line, font=tf, fill=(0, 0, 0, 150))
+            d.text((PAD, ty), line, font=tf, fill=WHITE)
+            ty += 96
+        d.rectangle([PAD, ty + 14, PAD + 160, ty + 26], fill=ORANGE + (255,))
+        j = add_png(im, "title")
+        filt.append(f"[{j}:v]format=rgba,fade=in:st=0.15:d=0.35:alpha=1[tt];[{prev}][tt]overlay=x=0:y='max(0,60-t*300)'[tv]")
+        prev = "tv"
+    y = CARDS_TOP
+    for k, (txt, T) in enumerate(zip(cards, card_times)):
+        im, h = card_layer(k, txt, y)
+        j = add_png(im, f"card{k}")
+        filt.append(f"[{j}:v]format=rgba,fade=in:st={T:.2f}:d=0.25:alpha=1[c{k}];"
+                    f"[{prev}][c{k}]overlay=x='if(lt(t,{T:.2f}),0,min(0,-80+(t-{T:.2f})*500))':y=0[cv{k}]")
+        prev = f"cv{k}"
+        y += h + 20
+    ass = work / f"{tag}.ass"
+    write_ass(caps, ass, CAP_TOP)
     inputs += ["-i", str(a_path)]
-    a_idx = sum(1 for x in inputs if x == "-i") - 1
-    filt.append(f"[{prev}]ass='{ass}':fontsdir=/usr/share/fonts/truetype/noto,fade=in:st=0:d=0.25,"
-                f"fade=out:st={D - 0.3:.2f}:d=0.3,format=yuv420p[v];[{a_idx}:a]apad[a]")
-    out = work / f"scene_{tag}.mp4"
+    filt.append(f"[{prev}]ass='{ass}':fontsdir=/usr/share/fonts/truetype/noto,format=yuv420p[v];[{n}:a]apad[a]")
+    out = work / f"{tag}.mp4"
     run(["ffmpeg", "-y", *inputs, "-filter_complex", ";".join(filt), "-map", "[v]", "-map", "[a]", "-t", f"{D:.2f}",
          "-c:v", "libx264", "-preset", "veryfast", "-crf", "22", "-r", "30", "-c:a", "aac", "-b:a", "128k", "-ar", "44100", "-ac", "2", str(out)])
     return out
@@ -489,66 +494,70 @@ def _clip(folder):
 INTRO, OUTRO = _clip("intro"), _clip("outro")
 
 
-def side_panel(W, H, lines):
-    img = Image.new("RGBA", (W, H), (0, 0, 0, 0))
-    d = ImageDraw.Draw(img)
-    x, y, tw = int(W * 0.47), int(H * 0.2), int(W * 0.47)
-    d.rectangle([x - 30, y - 20, x - 22, int(H * 0.75)], fill=ORANGE)
-    for text, size, bold, col in lines:
-        f = font(int(H * size), bold, text)
-        for ln in wrap(d, text, f, tw)[:4]:
-            d.text((x, y), ln, font=f, fill=col)
-            y += int(f.size * 1.25)
-        y += int(H * 0.03)
-    return img
-
-
-def presenter(src, W, H, work, name, lines):
-    out = str(work / f"{name}_{W}.mp4")
-    if H > W:
-        vf = f"[0:v]scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H},fps=30,setsar=1,format=yuv420p[v]"
-        inputs = ["-i", str(src)]
-    else:
-        png = work / f"{name}_panel.png"
-        side_panel(W, H, lines).save(png)
-        vf = (f"[0:v]split[a][b];[a]scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H},boxblur=30:2,"
-              f"colorchannelmixer=rr=0.45:gg=0.45:bb=0.55[bg];[b]scale=-2:{H}[fg];"
-              f"[bg][fg]overlay=x={int(W * 0.08)}:y=0[m];[m][1:v]overlay=0:0,fps=30,setsar=1,format=yuv420p[v]")
-        inputs = ["-i", str(src), "-loop", "1", "-i", str(png)]
-    run(["ffmpeg", "-y", *inputs, "-filter_complex", vf + ";[0:a]loudnorm=I=-16:TP=-1.5,aresample=44100[a]",
-         "-map", "[v]", "-map", "[a]", "-t", f"{duration(src):.2f}", "-c:v", "libx264", "-preset", "veryfast", "-crf", "22",
-         "-c:a", "aac", "-b:a", "128k", "-ar", "44100", "-ac", "2", "-r", "30", out])
+def presenter(src, work, name):
+    out = work / f"{name}.mp4"
+    run(["ffmpeg", "-y", "-i", str(src), "-filter_complex",
+         f"[0:v]scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H},fps=30,setsar=1,format=yuv420p[v];"
+         "[0:a]loudnorm=I=-16:TP=-1.5,aresample=44100[a]", "-map", "[v]", "-map", "[a]",
+         "-c:v", "libx264", "-preset", "veryfast", "-crf", "22", "-c:a", "aac", "-b:a", "128k", "-ar", "44100", "-ac", "2", "-r", "30", str(out)])
     return out
 
 
-def render_video(plan, cover, category, W, H, work, out, audios, scene_ids):
-    clips = []
-    if INTRO:
-        clips.append(presenter(INTRO, W, H, work, "intro", [
-            ("AMAN SAHU", 0.045, True, ORANGE), ("Founder, Rama Tech Ultimate", 0.035, False, LIGHT),
-            ("आज का topic:", 0.035, False, LIGHT), (plan["title"], 0.06, True, WHITE)]))
-    sc_all = plan["scenes"]
-    for n, i in enumerate(scene_ids):
-        clips.append(str(render_scene(sc_all[i], n, len(scene_ids), W, H, work, cover, category, audios[i])))
-    if OUTRO:
-        clips.append(presenter(OUTRO, W, H, work, "outro", [
-            ("Need a website or more leads?", 0.055, True, WHITE), ("ramatechultimate.com", 0.042, True, ORANGE),
-            ("WhatsApp: +91 93108 41710", 0.038, False, LIGHT), ("Subscribe for weekly tips", 0.035, False, LIGHT)]))
-    lst = work / f"list{W}.txt"
+def build_reel(p, plan, work):
+    cover = featured_image(p)
+    terms = [t["name"] for grp in p.get("_embedded", {}).get("wp:term", []) for t in grp]
+    category = html.unescape(terms[0]) if terms else "Digital Marketing"
+    extra = post_images(p)
+    intro = presenter(INTRO, work, "intro") if INTRO else None
+    outro = presenter(OUTRO, work, "outro") if OUTRO else None
+    fixed = (duration(intro) if intro else 0) + (duration(outro) if outro else 0)
+
+    hook_part = speak_lines([plan["hook"]], work, "hook")
+    pts = plan["points"]
+    lines = [x["say"] for x in pts] + [plan["cta"]]
+    parts = speak_lines(lines, work, "pts")
+    # keep the reel inside MAX_SECONDS: drop points from the end while too long
+    budget = MAX_SECONDS - fixed - hook_part[0][1] - 0.6
+    while len(pts) > 2 and sum(d + 0.08 for _, d, _ in parts) > budget:
+        pts = pts[:-1]
+        parts = parts[:len(pts)] + [parts[-1]]
+    hook_audio = join_audio(hook_part, work, "hookA")
+    pts_audio = join_audio(parts, work, "ptsA")
+
+    # pictures: hook = featured image; points = Pexels photo per point, else blog images, else featured image
+    pics = []
+    for k, x in enumerate(pts):
+        pic = pexels_photo(x.get("photo") or x["text"])
+        if pic is None and k < len(extra):
+            pic = extra[k]
+        pics.append(pic or cover)
+    hook_pic = cover or pexels_photo(plan.get("hook_photo") or plan["title"])
+    clips = [intro] if intro else []
+    clips.append(render_scene(0, plan["title"], category, [hook_pic] if hook_pic else [], [0.0], [], [], hook_audio, work,
+                              plan.get("hook_photo")))
+    starts = pts_audio[1]
+    pic_list = [pc for pc in pics if pc is not None]
+    pic_t = [0.0] + starts[1:len(pic_list)] if pic_list else []
+    clips.append(render_scene(1, plan.get("label") or "Key Points", category, pic_list, pic_t[:len(pic_list)],
+                              [x["text"] for x in pts], starts[:len(pts)], pts_audio, work, pts[0].get("photo") if pts else None))
+    if outro:
+        clips.append(outro)
+    lst = work / "list.txt"
     lst.write_text("".join(f"file '{c}'\n" for c in clips))
-    joined = work / f"joined{W}.mp4"
+    joined = work / "joined.mp4"
     run(["ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", str(lst), "-c", "copy", str(joined)])
+    out = work / "reel.mp4"
     music = sorted(Path("assets/music").glob("*.mp3")) if Path("assets/music").exists() else []
     if music:
         run(["ffmpeg", "-y", "-i", str(joined), "-stream_loop", "-1", "-i", str(random.choice(music)), "-filter_complex",
-             "[1:a]volume=0.07[m];[0:a][m]amix=inputs=2:duration=first:dropout_transition=0:normalize=0[a]",
-             "-map", "0:v", "-map", "[a]", "-c:v", "copy", "-c:a", "aac", "-b:a", "160k", str(out)])
+             "[1:a]volume=0.08[m];[0:a][m]amix=inputs=2:duration=first:dropout_transition=0:normalize=0[a]",
+             "-map", "0:v", "-map", "[a]", "-c:v", "copy", "-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart", str(out)])
     else:
-        Path(joined).rename(out)
-    return out
+        run(["ffmpeg", "-y", "-i", str(joined), "-c", "copy", "-movflags", "+faststart", str(out)])
+    return out, cover
 
 
-# ------------------------------------------------------------------ YouTube
+# ------------------------------------------------------------------ YouTube Shorts
 def youtube():
     from google.oauth2.credentials import Credentials
     from googleapiclient.discovery import build
@@ -558,7 +567,7 @@ def youtube():
     return build("youtube", "v3", credentials=creds, cache_discovery=False)
 
 
-def yt_upload(yt, path, title, description, tags, thumb=None):
+def yt_upload(yt, path, title, description, tags):
     from googleapiclient.http import MediaFileUpload
     body = {"snippet": {"title": title[:100], "description": description[:4900], "tags": tags[:15], "categoryId": "27",
                         "defaultLanguage": LANG, "defaultAudioLanguage": "hi" if LANG == "hi" else "en-IN"},
@@ -568,25 +577,20 @@ def yt_upload(yt, path, title, description, tags, thumb=None):
     resp = None
     while resp is None:
         _, resp = req.next_chunk()
-    vid = resp["id"]
-    if thumb:
-        try:
-            yt.thumbnails().set(videoId=vid, media_body=MediaFileUpload(thumb)).execute()
-        except Exception as e:
-            print("thumbnail skipped:", e)
-    return vid
+    return resp["id"]
 
 
-# ------------------------------------------------------------------ Instagram
+# ------------------------------------------------------------------ Instagram Reels
 def ig_upload(path, caption):
-    g = f"https://graph.facebook.com/{IG_VER}"
+    g = f"https://graph.facebook.com/{META_VER}"
     r = requests.post(f"{g}/{IG_USER}/media", data={"media_type": "REELS", "upload_type": "resumable", "caption": caption[:2100],
                                                     "share_to_feed": "true", "access_token": IG_TOKEN}, timeout=60)
     r.raise_for_status()
-    cid, uri = r.json()["id"], r.json().get("uri") or f"https://rupload.facebook.com/ig-api-upload/{IG_VER}/{r.json()['id']}"
+    cid = r.json()["id"]
+    uri = r.json().get("uri") or f"https://rupload.facebook.com/ig-api-upload/{META_VER}/{cid}"
     data = Path(path).read_bytes()
-    u = requests.post(uri, headers={"Authorization": f"OAuth {IG_TOKEN}", "offset": "0", "file_size": str(len(data))}, data=data, timeout=600)
-    u.raise_for_status()
+    requests.post(uri, headers={"Authorization": f"OAuth {IG_TOKEN}", "offset": "0", "file_size": str(len(data))},
+                  data=data, timeout=600).raise_for_status()
     for _ in range(60):
         st = requests.get(f"{g}/{cid}", params={"fields": "status_code,status", "access_token": IG_TOKEN}, timeout=30).json()
         if st.get("status_code") == "FINISHED":
@@ -599,6 +603,22 @@ def ig_upload(path, caption):
     return p.json()["id"]
 
 
+# ------------------------------------------------------------------ Facebook Page Reels
+def fb_upload(path, description):
+    g = f"https://graph.facebook.com/{META_VER}/{FB_PAGE}/video_reels"
+    s = requests.post(g, data={"upload_phase": "start", "access_token": FB_TOKEN}, timeout=60)
+    s.raise_for_status()
+    vid = s.json()["video_id"]
+    data = Path(path).read_bytes()
+    requests.post(f"https://rupload.facebook.com/video-upload/{META_VER}/{vid}",
+                  headers={"Authorization": f"OAuth {FB_TOKEN}", "offset": "0", "file_size": str(len(data))},
+                  data=data, timeout=600).raise_for_status()
+    f = requests.post(g, data={"upload_phase": "finish", "video_id": vid, "video_state": "PUBLISHED",
+                               "description": description[:2000], "access_token": FB_TOKEN}, timeout=60)
+    f.raise_for_status()
+    return vid
+
+
 # ------------------------------------------------------------------ main
 def main():
     state = json.loads(STATE.read_text()) if STATE.exists() else {"done": {}}
@@ -609,60 +629,43 @@ def main():
         return
     have_yt = bool(os.environ.get("YT_REFRESH_TOKEN"))
     have_ig = bool(IG_USER and IG_TOKEN)
-    if not DRY_RUN and not (have_yt or have_ig):
-        print("No YouTube or Instagram secrets yet - skipping.")
+    have_fb = bool(FB_PAGE and FB_TOKEN)
+    if not DRY_RUN and not (have_yt or have_ig or have_fb):
+        print("No YouTube / Instagram / Facebook secrets yet - skipping.")
         return
     yt = youtube() if (have_yt and not DRY_RUN) else None
     for p in todo:
         plan = make_plan(p)
-        terms = [t["name"] for grp in p.get("_embedded", {}).get("wp:term", []) for t in grp]
-        category = html.unescape(terms[0]) if terms else "Digital Marketing"
-        cover = featured_image(p)
         work = Path(tempfile.mkdtemp())
-        audios = [scene_audio(sc["narration"], work, f"s{i}") for i, sc in enumerate(plan["scenes"])]
-        n = len(plan["scenes"])
-        long_mp4 = render_video(plan, cover, category, 1920, 1080, work, work / "video.mp4", audios, list(range(n)))
-        reel_mp4 = None
-        if MAKE_REEL or MAKE_SHORTS:
-            reel_ids = [0] + list(range(1, min(n - 1, 4))) + [n - 1]
-            reel_mp4 = render_video(plan, cover, category, 1080, 1920, work, work / "reel.mp4", audios, reel_ids)
-        thumb = None
-        if cover is not None:
-            thumb = str(work / "thumb.jpg")
-            cover.resize((1280, int(1280 * cover.height / cover.width))).save(thumb, quality=90)
+        reel, _ = build_reel(p, plan, work)
         link = p["link"]
         tags_h = [h if h.startswith("#") else "#" + h for h in plan.get("hashtags", [])][:10]
-        hashtags = " ".join(tags_h + ["#RamaTechUltimate", "#DigitalMarketing"])
-        desc = (f"{plan.get('description') or plan['excerpt']}\n\n📖 पूरी गाइड पढ़ें: {link}\n\n"
+        hashtags = " ".join(tags_h + ["#RamaTechUltimate", "#DigitalMarketing", "#Shorts"])
+        caption = f"{plan.get('caption') or plan['title']}\n\n📖 पूरी गाइड: link in bio\n\n{hashtags}"
+        desc = (f"{plan.get('caption') or plan['excerpt']}\n\n📖 पूरी गाइड पढ़ें: {link}\n\n"
                 f"Rama Tech Ultimate – Website Design & Digital Marketing Agency, New Delhi\n"
-                f"🌐 {SITE}\n📞 WhatsApp: +91 93108 41710\n📩 contact@ramatechultimate.com\n\n{hashtags}")
-        tags = [category, "Rama Tech Ultimate", "digital marketing hindi", "website design", "SEO", "India"] + [t.strip("#") for t in tags_h][:6]
-        yt_title = plan.get("yt_title") or plan["title"]
+                f"🌐 {SITE}\n📞 WhatsApp: +91 93108 41710\n\n{hashtags}")
+        yt_title = (plan.get("yt_title") or plan["title"])[:90]
+        if "#shorts" not in yt_title.lower():
+            yt_title = yt_title[:91] + " #Shorts"
+        tags = ["Rama Tech Ultimate", "digital marketing hindi", "website design", "SEO", "India"] + [t.strip("#") for t in tags_h][:8]
         entry = {"title": plan["title"], "link": link}
         if DRY_RUN:
             Path("out").mkdir(exist_ok=True)
-            run(["cp", str(long_mp4), f"out/{p['id']}_youtube.mp4"])
-            if reel_mp4:
-                run(["cp", str(reel_mp4), f"out/{p['id']}_reel.mp4"])
-            print("DRY RUN made", f"{duration(long_mp4):.0f}s", reel_mp4 and f"reel {duration(reel_mp4):.0f}s", "|", yt_title)
+            run(["cp", str(reel), f"out/{p['id']}_reel.mp4"])
+            print("DRY RUN made reel", f"{duration(reel):.0f}s", "|", yt_title, "|", plan["hook"])
             continue
-        if yt:
+        for name, ok, fn in (("youtube", yt is not None, lambda: yt_upload(yt, reel, yt_title, desc, tags)),
+                             ("instagram", have_ig, lambda: ig_upload(reel, caption)),
+                             ("facebook", have_fb, lambda: fb_upload(reel, f"{caption}\n\n{link}"))):
+            if not ok:
+                continue
             try:
-                entry["video"] = yt_upload(yt, long_mp4, yt_title, desc, tags, thumb)
-                print("YouTube:", entry["video"])
-                if MAKE_SHORTS and reel_mp4 and duration(reel_mp4) <= 178:
-                    entry["short"] = yt_upload(yt, reel_mp4, yt_title[:90] + " #Shorts", desc, tags)
+                entry[name] = fn()
+                print(name, "->", entry[name])
             except Exception as e:
-                entry["yt_error"] = str(e)[:300]
-                print("YouTube error:", e)
-        if have_ig and reel_mp4:
-            try:
-                cap = f"{plan.get('reel_caption') or plan['title']}\n\nपूरी गाइड: link in bio 👆\n\n{hashtags}"
-                entry["reel"] = ig_upload(reel_mp4, cap)
-                print("Instagram:", entry["reel"])
-            except Exception as e:
-                entry["ig_error"] = str(e)[:300]
-                print("Instagram error:", e)
+                entry[name + "_error"] = str(e)[:300]
+                print(name, "error:", e)
         state["done"][str(p["id"])] = entry
         STATE.write_text(json.dumps(state, indent=1, ensure_ascii=False))
 
