@@ -2,7 +2,8 @@ name: Blog to Reels
 
 on:
   schedule:
-    - cron: "17 */2 * * *"   # every 2 hours; the script itself keeps it to 9 videos a day
+    - cron: "17 */2 * * *"   # main slot every 2 hours
+    - cron: "47 */2 * * *"   # backup 30 min later, runs only if the main slot was missed
   workflow_dispatch:
     inputs:
       dry_run:
@@ -22,16 +23,35 @@ jobs:
     timeout-minutes: 50
     steps:
       - uses: actions/checkout@v4
+      - name: Is a video due?
+        id: gate
+        run: |
+          python3 - <<'PY' >> "$GITHUB_OUTPUT"
+          import json, datetime, os
+          now = datetime.datetime.now(datetime.timezone.utc)
+          try:
+              ups = [datetime.datetime.fromisoformat(t) for t in json.load(open("state.json")).get("uploads", [])]
+          except Exception:
+              ups = []
+          ups = [t for t in ups if now - t < datetime.timedelta(days=1)]
+          manual = os.environ.get("GITHUB_EVENT_NAME") == "workflow_dispatch"
+          recent = bool(ups) and now - max(ups) < datetime.timedelta(minutes=95)
+          due = manual or (len(ups) < 9 and not recent)
+          print("due=" + ("true" if due else "false"))
+          PY
       - uses: actions/setup-python@v5
+        if: steps.gate.outputs.due == 'true'
         with:
           python-version: "3.12"
       - name: Install tools
+        if: steps.gate.outputs.due == 'true'
         timeout-minutes: 8
         run: |
           for i in 1 2 3; do timeout 150 sudo apt-get install -y -qq --no-install-recommends ffmpeg fonts-dejavu-core fonts-noto-core && break || (timeout 120 sudo apt-get update -qq; sleep 5); done
           ffmpeg -version | head -1
           pip install -q -r requirements.txt
       - name: Make and upload videos
+        if: steps.gate.outputs.due == 'true'
         env:
           YT_CLIENT_ID: ${{ secrets.YT_CLIENT_ID }}
           YT_CLIENT_SECRET: ${{ secrets.YT_CLIENT_SECRET }}
@@ -55,13 +75,13 @@ jobs:
           DRY_RUN: ${{ github.event.inputs.dry_run || '0' }}
         run: python make_video.py
       - name: Keep test video (dry run only)
-        if: ${{ github.event.inputs.dry_run == '1' }}
+        if: ${{ steps.gate.outputs.due == 'true' && github.event.inputs.dry_run == '1' }}
         uses: actions/upload-artifact@v4
         with:
           name: test-video
           path: out/*.mp4
       - name: Save progress
-        if: ${{ github.event.inputs.dry_run != '1' }}
+        if: ${{ steps.gate.outputs.due == 'true' && github.event.inputs.dry_run != '1' }}
         run: |
           git config user.name "rtu-bot"
           git config user.email "bot@users.noreply.github.com"
