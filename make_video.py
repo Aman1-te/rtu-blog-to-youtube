@@ -11,6 +11,10 @@ import asyncio, base64, datetime, html, io, json, os, random, re, subprocess, te
 from pathlib import Path
 
 import requests
+import socket
+import urllib3.util.connection as _uc
+
+_uc.allowed_gai_family = lambda: socket.AF_INET  # some runners have no IPv6 route: always use IPv4
 from PIL import Image, ImageDraw, ImageFilter, ImageFont, ImageOps
 
 SITE = os.environ.get("SITE_URL", "https://ramatechultimate.com").rstrip("/")
@@ -72,12 +76,25 @@ def clean(t):
     return re.sub(r"\s+", " ", html.unescape(t)).strip()
 
 
+def site_get(url, **kw):
+    """GET from the website, retrying a few times if the site or the network hiccups."""
+    for k in range(4):
+        try:
+            r = requests.get(url, headers=UA, timeout=30, **kw)
+            if r.status_code < 500:
+                return r
+            print("site said", r.status_code, "- retrying")
+        except requests.RequestException as e:
+            print("site not reachable:", str(e)[:120], "- retrying")
+        time.sleep(20 * (k + 1))
+    return requests.get(url, headers=UA, timeout=30, **kw)
+
+
 def fetch_posts():
     """All published posts (id + date only), every page."""
     out, page = [], 1
     while True:
-        r = requests.get(f"{SITE}/wp-json/wp/v2/posts", params={"per_page": 100, "page": page, "_fields": "id,date"},
-                         headers=UA, timeout=30)
+        r = site_get(f"{SITE}/wp-json/wp/v2/posts", params={"per_page": 100, "page": page, "_fields": "id,date"})
         if r.status_code == 400:
             break
         r.raise_for_status()
@@ -89,7 +106,7 @@ def fetch_posts():
 
 
 def fetch_post(pid):
-    r = requests.get(f"{SITE}/wp-json/wp/v2/posts/{pid}", params={"_embed": "wp:featuredmedia,wp:term"}, headers=UA, timeout=30)
+    r = site_get(f"{SITE}/wp-json/wp/v2/posts/{pid}", params={"_embed": "wp:featuredmedia,wp:term"})
     r.raise_for_status()
     return r.json()
 
