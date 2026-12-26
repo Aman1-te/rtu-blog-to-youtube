@@ -7,7 +7,7 @@ Runs on GitHub Actions. For every newly published blog post it:
      with Hindi voice, Hindi captions and animated point cards,
   4. uploads it to YouTube Shorts, Instagram Reels and the Facebook Page (each only if its secrets exist).
 """
-import asyncio, datetime, html, io, json, os, random, re, subprocess, tempfile, time
+import asyncio, base64, datetime, html, io, json, os, random, re, subprocess, tempfile, time
 from pathlib import Path
 
 import requests
@@ -272,7 +272,88 @@ def speak_lines(lines, work, tag):
     return out
 
 
-def join_audio(parts, work, tag, gap=0.06, lead=0.05):
+GEMINI_VOICE = os.environ.get("GEMINI_VOICE", "Puck")
+
+
+def _fake_words(text, dur):
+    """Rough word timings for captions when the voice gives none (spread by word length)."""
+    ws = text.split()
+    if not ws:
+        return []
+    total = sum(len(w) + 1 for w in ws)
+    out, t = [], 0.0
+    for w in ws:
+        d = dur * (len(w) + 1) / total
+        out.append((t, t + d * 0.95, w))
+        t += d
+    return out
+
+
+def gemini_speak_all(lines, work, tag):
+    """One natural-sounding Gemini TTS call for the whole narration, split back into lines at the pauses.
+    Returns list of (mp3, duration, words) like speak_lines, or None if anything goes wrong."""
+    if not GEMINI_KEY or os.environ.get("USE_GEMINI_TTS", "1") != "1":
+        return None
+    try:
+        lm = requests.get("https://generativelanguage.googleapis.com/v1beta/models", params={"key": GEMINI_KEY, "pageSize": 200}, timeout=30)
+        names = [m["name"].split("/")[-1] for m in lm.json().get("models", [])]
+        tts_models = [m for m in names if "tts" in m and "pro" not in m] + [m for m in names if "tts" in m and "pro" in m]
+        if not tts_models:
+            return None
+        prompt = ("Read this Hindi YouTube Shorts narration like a friendly, confident Indian creator: natural, warm, "
+                  "lively and fairly fast, never robotic. Pronounce English tech words the Indian way. "
+                  "Take a short clear pause after every line.\n\n" + "\n\n".join(lines))
+        body = {"contents": [{"parts": [{"text": prompt}]}],
+                "generationConfig": {"responseModalities": ["AUDIO"],
+                                     "speechConfig": {"voiceConfig": {"prebuiltVoiceConfig": {"voiceName": GEMINI_VOICE}}}}}
+        data = None
+        for model in tts_models[:3]:
+            r = requests.post(f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
+                              params={"key": GEMINI_KEY}, json=body, timeout=180)
+            if r.status_code == 200:
+                part = r.json()["candidates"][0]["content"]["parts"][0]["inlineData"]
+                data = base64.b64decode(part["data"])
+                print("voice by", model)
+                break
+            print("gemini tts", model, r.status_code, r.text[:150])
+        if not data:
+            return None
+        pcm = work / f"{tag}_all.pcm"
+        pcm.write_bytes(data)
+        wav = work / f"{tag}_all.wav"
+        run(["ffmpeg", "-y", "-f", "s16le", "-ar", "24000", "-ac", "1", "-i", str(pcm), str(wav)])
+        total = duration(wav)
+        r = subprocess.run(["ffmpeg", "-i", str(wav), "-af", "silencedetect=noise=-38dB:d=0.18", "-f", "null", "-"],
+                           capture_output=True, text=True)
+        ss = [float(x) for x in re.findall(r"silence_start: ([\d.]+)", r.stderr)]
+        se = [float(x) for x in re.findall(r"silence_end: ([\d.]+)", r.stderr)]
+        sil = [(a, b) for a, b in zip(ss, se) if a > 0.3 and b < total - 0.3]
+        if len(sil) < len(lines) - 1:
+            print("gemini tts: could not find the pauses, using the normal voice")
+            return None
+        # the longest pauses are the line breaks
+        cuts = sorted(sorted(sil, key=lambda x: x[1] - x[0], reverse=True)[:len(lines) - 1])
+        speech_start = se[0] if ss and ss[0] < 0.05 and se else 0.0
+        speech_end = ss[-1] if ss and (len(se) < len(ss) or se[-1] >= total - 0.05) else total
+        bounds = [speech_start] + [x for c in cuts for x in c] + [speech_end]
+        out = []
+        for k, line in enumerate(lines):
+            st, en = max(0.0, bounds[2 * k] - 0.04), min(total, bounds[2 * k + 1] + 0.12)
+            a = work / f"{tag}_{k}.mp3"
+            run(["ffmpeg", "-y", "-i", str(wav), "-ss", f"{st:.3f}", "-to", f"{en:.3f}", "-c:a", "libmp3lame", "-b:a", "96k", str(a)])
+            d = duration(a)
+            out.append((a, d, _fake_words(line, d)))
+        return out
+    except Exception as e:
+        print("gemini tts failed:", e)
+        return None
+
+
+def speak_all(lines, work, tag):
+    return gemini_speak_all(lines, work, tag) or speak_lines(lines, work, tag)
+
+
+def join_audio(parts, work, tag, gap=0.14, lead=0.05):
     """Concatenate spoken lines; return audio path, start time of each line, caption chunks, total length."""
     sil = work / f"gap_{gap}.mp3"
     if not sil.exists():
@@ -640,13 +721,13 @@ def build_reel(p, plan, work):
     outro = presenter(OUTRO, work, "outro") if OUTRO else None
     fixed = (duration(intro) if intro else 0) + (duration(outro) if outro else 0)
 
-    hook_part = speak_lines([plan["hook"]], work, "hook")
     pts = plan["points"]
     lines = [x["say"] for x in pts] + [plan["cta"]]
-    parts = speak_lines(lines, work, "pts")
+    spoken = speak_all([plan["hook"]] + lines, work, "nar")
+    hook_part, parts = spoken[:1], spoken[1:]
     # keep the reel inside MAX_SECONDS: drop points from the end while too long
     budget = MAX_SECONDS - fixed - hook_part[0][1] - 0.4
-    while len(pts) > 2 and sum(d + 0.06 for _, d, _ in parts) > budget:
+    while len(pts) > 2 and sum(d + 0.14 for _, d, _ in parts) > budget:
         pts = pts[:-1]
         parts = parts[:len(pts)] + [parts[-1]]
     hook_audio = join_audio(hook_part, work, "hookA")
