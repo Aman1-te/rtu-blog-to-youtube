@@ -733,12 +733,23 @@ def fb_upload(path, description):
 # ------------------------------------------------------------------ main
 def main():
     state = json.loads(STATE.read_text()) if STATE.exists() else {"done": {}}
+    # catch-up: GitHub sometimes skips scheduled runs, so a run may make 2 videos, but never more than DAILY_MAX a day
+    now = datetime.datetime.now(datetime.timezone.utc)
+    ups = [datetime.datetime.fromisoformat(t) for t in state.get("uploads", [])]
+    ups = [t for t in ups if now - t < datetime.timedelta(days=1)]
+    state["uploads"] = [t.isoformat() for t in ups]
+    left = int(os.environ.get("DAILY_MAX", "9")) - len(ups)
+    if left <= 0 and not DRY_RUN:
+        print("Daily limit reached - skipping this run.")
+        return
+    behind = not ups or now - max(ups) > datetime.timedelta(hours=3)
+    per_run = max(1, min(MAX_PER_RUN if behind else 1, left)) if not DRY_RUN else 1
     posts = [p for p in fetch_posts() if str(p["id"]) not in state["done"] and (not START_AFTER or p["date"] >= START_AFTER)]
     # brand-new blogs (last 2 days) first, newest first; then the old backlog, oldest first
-    recent = (datetime.datetime.utcnow() + datetime.timedelta(hours=5, minutes=30) - datetime.timedelta(days=2)).isoformat()
+    recent = (now + datetime.timedelta(hours=5, minutes=30) - datetime.timedelta(days=2)).replace(tzinfo=None).isoformat()
     new_p = sorted([p for p in posts if p["date"] >= recent], key=lambda p: p["date"], reverse=True)
     old_p = sorted([p for p in posts if p["date"] < recent], key=lambda p: p["date"])
-    todo = [fetch_post(p["id"]) for p in (new_p + old_p)[:MAX_PER_RUN]]
+    todo = [fetch_post(p["id"]) for p in (new_p + old_p)[:per_run]]
     print(f"{len(posts)} blogs still waiting for a video")
     if not todo:
         print("No new posts.")
@@ -799,6 +810,8 @@ def main():
             except Exception as e:
                 entry[name + "_error"] = str(e)[:300]
                 print(name, "error:", e)
+        if entry.get("youtube"):
+            state.setdefault("uploads", []).append(datetime.datetime.now(datetime.timezone.utc).isoformat())
         state["done"][str(p["id"])] = entry
         STATE.write_text(json.dumps(state, indent=1, ensure_ascii=False))
 
