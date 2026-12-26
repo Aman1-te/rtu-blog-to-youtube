@@ -9,6 +9,9 @@ on:
       dry_run:
         description: "Only make the video, do not upload (1 = yes)"
         default: "0"
+      source:
+        description: "Who started this run (cron = outside scheduler)"
+        default: "manual"
 
 permissions:
   contents: write
@@ -25,6 +28,8 @@ jobs:
       - uses: actions/checkout@v4
       - name: Is a video due?
         id: gate
+        env:
+          SOURCE: ${{ github.event.inputs.source }}
         run: |
           python3 - <<'PY' >> "$GITHUB_OUTPUT"
           import json, datetime, os
@@ -34,7 +39,7 @@ jobs:
           except Exception:
               ups = []
           ups = [t for t in ups if now - t < datetime.timedelta(days=1)]
-          manual = os.environ.get("GITHUB_EVENT_NAME") == "workflow_dispatch"
+          manual = os.environ.get("GITHUB_EVENT_NAME") == "workflow_dispatch" and os.environ.get("SOURCE", "manual") != "cron"
           recent = bool(ups) and now - max(ups) < datetime.timedelta(minutes=95)
           due = manual or (len(ups) < 9 and not recent)
           print("due=" + ("true" if due else "false"))
