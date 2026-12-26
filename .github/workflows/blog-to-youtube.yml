@@ -2,7 +2,7 @@ name: Blog to Reels
 
 on:
   schedule:
-    - cron: "17 0,3,5,8,11,13,16,19,21 * * *"   # 9 times a day (UTC)
+    - cron: "17 */2 * * *"   # every 2 hours; the script itself keeps it to 9 videos a day
   workflow_dispatch:
     inputs:
       dry_run:
@@ -48,7 +48,8 @@ jobs:
           TTS_RATE: "+22%"
           MAX_SECONDS: "58"
           SITE_URL: https://ramatechultimate.com
-          MAX_PER_RUN: "1"
+          MAX_PER_RUN: "2"
+          DAILY_MAX: "9"
           YT_PRIVACY: public
           YT_SYNTHETIC: "0"
           DRY_RUN: ${{ github.event.inputs.dry_run || '0' }}
