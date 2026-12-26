@@ -65,7 +65,8 @@ jobs:
           FB_PAGE_TOKEN: ${{ secrets.FB_PAGE_TOKEN }}
           VIDEO_LANG: hi
           TTS_VOICE: hi-IN-MadhurNeural
-          TTS_RATE: "+22%"
+          TTS_RATE: "+15%"
+          GEMINI_VOICE: Puck
           MAX_SECONDS: "58"
           SITE_URL: https://ramatechultimate.com
           MAX_PER_RUN: "2"
