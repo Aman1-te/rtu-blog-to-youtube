@@ -260,13 +260,19 @@ def speak_lines(lines, work, tag):
     """TTS every line once. Returns list of (mp3, duration, words)."""
     out = []
     for k, line in enumerate(lines):
+        raw = work / f"{tag}_{k}_raw.mp3"
+        words = tts(line, str(raw))
         a = work / f"{tag}_{k}.mp3"
-        words = tts(line, str(a))
+        # cut the silence the voice adds before and after each line, so lines and slides follow quickly
+        st = max(0.0, words[0][0] - 0.05) if words else 0.0
+        en = words[-1][1] + 0.12 if words else duration(raw)
+        run(["ffmpeg", "-y", "-i", str(raw), "-ss", f"{st:.3f}", "-to", f"{en:.3f}", "-c:a", "libmp3lame", "-b:a", "64k", str(a)])
+        words = [(s - st, e - st, w) for (s, e, w) in words]
         out.append((a, duration(a), words))
     return out
 
 
-def join_audio(parts, work, tag, gap=0.08, lead=0.12):
+def join_audio(parts, work, tag, gap=0.06, lead=0.05):
     """Concatenate spoken lines; return audio path, start time of each line, caption chunks, total length."""
     sil = work / f"gap_{gap}.mp3"
     if not sil.exists():
@@ -530,7 +536,7 @@ PALETTES = [("0x0b1f44", "0x1354c4", "0x2a0b44"), ("0x0b1f44", "0x0f766e", "0x13
 
 def render_scene(idx, heading, tagline, pics, pic_times, cards, card_times, audio, work, bg_query, max_len=None):
     a_path, _, caps, adur = audio
-    D = adur + 0.35
+    D = adur + 0.12
     if max_len:
         D = min(D, max_len)
     tag = f"s{idx}"
@@ -554,7 +560,7 @@ def render_scene(idx, heading, tagline, pics, pic_times, cards, card_times, audi
         return n - 1
 
     b = add_png(base_layer(heading if cards else "", tagline), "base")
-    filt.append(f"[{b}:v]format=rgba,fade=in:st=0:d=0.3:alpha=1[l0];[bg][l0]overlay=0:0[v0]")
+    filt.append(f"[{b}:v]format=rgba,fade=in:st=0:d=0.15:alpha=1[l0];[bg][l0]overlay=0:0[v0]")
     prev = "v0"
     # pictures: each fades in over the previous one, with a small pop-in
     for k, (pic, T) in enumerate(zip(pics, pic_times)):
@@ -602,9 +608,23 @@ def _clip(folder):
 INTRO, OUTRO = _clip("intro"), _clip("outro")
 
 
+def speech_bounds(src):
+    """Start and end of speech in a clip (skips silent lead-in and tail)."""
+    r = subprocess.run(["ffmpeg", "-i", str(src), "-af", "silencedetect=noise=-35dB:d=0.2", "-f", "null", "-"],
+                       capture_output=True, text=True)
+    total = duration(src)
+    ss = [float(x) for x in re.findall(r"silence_start: ([\d.]+)", r.stderr)]
+    se = [float(x) for x in re.findall(r"silence_end: ([\d.]+)", r.stderr)]
+    start = se[0] if ss and ss[0] < 0.05 and se else 0.0
+    end = ss[-1] if ss and (len(se) < len(ss) or se[-1] >= total - 0.05) else total
+    start, end = max(0.0, start - 0.15), min(total, end + 0.25)
+    return (start, end) if end - start > 1 else (0.0, total)
+
+
 def presenter(src, work, name):
     out = work / f"{name}.mp4"
-    run(["ffmpeg", "-y", "-i", str(src), "-filter_complex",
+    st, en = speech_bounds(src)
+    run(["ffmpeg", "-y", "-ss", f"{st:.2f}", "-to", f"{en:.2f}", "-i", str(src), "-filter_complex",
          f"[0:v]scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H},fps=30,setsar=1,format=yuv420p[v];"
          "[0:a]loudnorm=I=-16:TP=-1.5,aresample=44100[a]", "-map", "[v]", "-map", "[a]",
          "-c:v", "libx264", "-preset", "veryfast", "-crf", "22", "-c:a", "aac", "-b:a", "128k", "-ar", "44100", "-ac", "2", "-r", "30", str(out)])
@@ -625,8 +645,8 @@ def build_reel(p, plan, work):
     lines = [x["say"] for x in pts] + [plan["cta"]]
     parts = speak_lines(lines, work, "pts")
     # keep the reel inside MAX_SECONDS: drop points from the end while too long
-    budget = MAX_SECONDS - fixed - hook_part[0][1] - 0.6
-    while len(pts) > 2 and sum(d + 0.08 for _, d, _ in parts) > budget:
+    budget = MAX_SECONDS - fixed - hook_part[0][1] - 0.4
+    while len(pts) > 2 and sum(d + 0.06 for _, d, _ in parts) > budget:
         pts = pts[:-1]
         parts = parts[:len(pts)] + [parts[-1]]
     hook_audio = join_audio(hook_part, work, "hookA")
