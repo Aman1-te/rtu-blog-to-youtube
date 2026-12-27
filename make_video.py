@@ -133,6 +133,10 @@ Rules:
 - cta: 1 short Hindi line that asks viewers to comment one word or answer a quick question (e.g. "आपकी website
   कितनी पुरानी है? Comment करो!") and to follow for more.
 - Total spoken words 45-70. Fast, no repetition. No phone numbers, no prices that are not in the post.
+- thumb: thumbnail text, 2-4 punchy words in English or Hinglish (Latin script only), e.g. "WEBSITE = ZERO LEADS?",
+  "SEO KA SECRET", "STOP THIS MISTAKE". It must make people curious to tap.
+- playlist: exactly one of: "Website Tips", "SEO Tips", "Social Media Marketing", "Google & Meta Ads",
+  "Digital Marketing Tips" (pick the closest; use the last one if none fits).
 - Also: label (English, max 4 words, e.g. "5 Quick Tips"), caption (Hinglish, 2-3 short lines for Instagram/Facebook),
   hashtags (8-12, each starting with #, most relevant first).
 - YouTube SEO:
@@ -143,7 +147,7 @@ Rules:
   * yt_description: 150-220 words in Hinglish (Hindi in Devanagari + English keywords), explaining the topic in more depth
     than the reel, naturally using the main phrase and 3-4 related phrases. Plain text, short paragraphs separated by \n\n.
   * yt_keywords: 12-15 search phrases people would type (mix of English, Hinglish and Hindi), most important first.
-Return only JSON with keys: hook, hook_photo, label, points [{{text, say, photo}}], cta, caption, hashtags,
+Return only JSON with keys: hook, hook_photo, thumb, playlist, label, points [{{text, say, photo}}], cta, caption, hashtags,
 yt_title, yt_intro, yt_description, yt_keywords.
 
 Title: {title}
@@ -795,16 +799,116 @@ def build_reel(p, plan, work):
              "-map", "0:v", "-map", "[a]", "-c:v", "copy", "-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart", str(out)])
     else:
         run(["ffmpeg", "-y", "-i", str(joined), "-c", "copy", "-movflags", "+faststart", str(out)])
-    return out, cover
+    return out, hook_pic
+
+
+# ------------------------------------------------------------------ thumbnail
+def make_thumb(plan, pic, work):
+    """1080x1920 cover: photo full-bleed, dark fade, big 2-4 word text, brand band."""
+    img = Image.new("RGB", (W, H), NAVY)
+    if pic is not None:
+        img = ImageOps.fit(pic.convert("RGB"), (W, H), Image.LANCZOS)
+    shade = Image.new("L", (W, H), 0)
+    sd = ImageDraw.Draw(shade)
+    for y in range(H):
+        t = y / H
+        sd.line([(0, y), (W, y)], fill=int(90 + 150 * max(0.0, (t - 0.25) / 0.75) ** 0.8))
+    img.paste(Image.new("RGB", (W, H), (6, 14, 34)), (0, 0), shade)
+    d = ImageDraw.Draw(img)
+    d.rectangle([0, 0, W, 16], fill=ORANGE)
+    text = str(plan.get("thumb") or plan.get("label") or plan["title"]).strip().upper()
+    size = 150
+    while size > 70:
+        f = font(size, True, text)
+        lines = wrap(d, text, f, W - 2 * PAD)
+        if len(lines) <= 4 and all(d.textlength(l, font=f) <= W - 2 * PAD for l in lines):
+            break
+        size -= 8
+    lh = int(size * 1.15)
+    y = int(H * 0.60) - len(lines) * lh // 2
+    for k, line in enumerate(lines):
+        tw = d.textlength(line, font=f)
+        x = (W - tw) // 2
+        col = (255, 214, 10) if k == len(lines) - 1 else WHITE
+        d.text((x, y), line, font=f, fill=col, stroke_width=10, stroke_fill=(0, 0, 0))
+        y += lh
+    lab = str(plan.get("label") or "").upper()
+    if lab:
+        lf = font(44, True, lab)
+        tw = d.textlength(lab, font=lf)
+        d.rounded_rectangle([(W - tw) // 2 - 30, y + 30, (W + tw) // 2 + 30, y + 110], 40, fill=ORANGE)
+        d.text(((W - tw) // 2, y + 42), lab, font=lf, fill=WHITE)
+    lg = logo_image()
+    if lg is not None:
+        s = 150
+        lg = lg.resize((s, int(s * lg.height / lg.width)))
+        img.paste(lg, (W - s - 50, 60), lg)
+    d.rectangle([0, H - 90, W, H], fill=BLUE)
+    bf = font(36, True)
+    bt = "RAMA TECH ULTIMATE"
+    d.text(((W - d.textlength(bt, font=bf)) // 2, H - 72), bt, font=bf, fill=WHITE)
+    out = work / "thumb.jpg"
+    q = 90
+    img.save(out, quality=q)
+    while out.stat().st_size > 1_900_000 and q > 50:
+        q -= 10
+        img.save(out, quality=q)
+    return out
 
 
 # ------------------------------------------------------------------ YouTube Shorts
+PLAYLISTS = {
+    "Website Tips": ("website", "web design", "wordpress", "landing page", "domain", "hosting", "news portal", "ecommerce"),
+    "SEO Tips": ("seo", "google ranking", "rank", "keyword", "backlink", "local seo", "google business"),
+    "Social Media Marketing": ("instagram", "facebook", "social media", "reels", "youtube", "linkedin", "whatsapp"),
+    "Google & Meta Ads": ("ads", "ppc", "campaign", "meta ads", "google ads", "lead generation"),
+    "Digital Marketing Tips": (),
+}
+
+
+def pick_playlist(text, suggested=None):
+    if suggested in PLAYLISTS:
+        return suggested
+    t = (text or "").lower()
+    for name, words in PLAYLISTS.items():
+        if any(w in t for w in words):
+            return name
+    return "Digital Marketing Tips"
+
+
+_PL_CACHE = {}
+
+
+def yt_playlist_id(yt, name):
+    if not _PL_CACHE:
+        req = yt.playlists().list(part="snippet", mine=True, maxResults=50)
+        while req is not None:
+            resp = req.execute()
+            for it in resp.get("items", []):
+                _PL_CACHE[it["snippet"]["title"]] = it["id"]
+            req = yt.playlists().list_next(req, resp)
+        _PL_CACHE.setdefault("__loaded__", "1")
+    if name not in _PL_CACHE:
+        body = {"snippet": {"title": name, "description": f"{name} in Hindi - short, practical tips by Rama Tech Ultimate. "
+                                                           f"Website: {SITE}", "defaultLanguage": LANG},
+                "status": {"privacyStatus": "public"}}
+        _PL_CACHE[name] = yt.playlists().insert(part="snippet,status", body=body).execute()["id"]
+    return _PL_CACHE[name]
+
+
+def yt_add_to_playlist(yt, video_id, name):
+    pid = yt_playlist_id(yt, name)
+    yt.playlistItems().insert(part="snippet", body={"snippet": {"playlistId": pid, "resourceId": {
+        "kind": "youtube#video", "videoId": video_id}}}).execute()
+    return name
+
+
 def youtube():
     from google.oauth2.credentials import Credentials
     from googleapiclient.discovery import build
     creds = Credentials(None, refresh_token=os.environ["YT_REFRESH_TOKEN"], token_uri="https://oauth2.googleapis.com/token",
                         client_id=os.environ["YT_CLIENT_ID"], client_secret=os.environ["YT_CLIENT_SECRET"],
-                        scopes=["https://www.googleapis.com/auth/youtube.upload"])
+                        scopes=None)
     return build("youtube", "v3", credentials=creds, cache_discovery=False)
 
 
@@ -894,7 +998,12 @@ def main():
     for p in todo:
         plan = make_plan(p)
         work = Path(tempfile.mkdtemp())
-        reel, _ = build_reel(p, plan, work)
+        reel, thumb_pic = build_reel(p, plan, work)
+        try:
+            thumb = make_thumb(plan, thumb_pic, work)
+        except Exception as e:
+            thumb = None
+            print("thumbnail make error:", e)
         link = p["link"]
         tags_h = [h if h.startswith("#") else "#" + h for h in plan.get("hashtags", [])][:10]
         hashtags = " ".join(tags_h + ["#RamaTechUltimate", "#DigitalMarketing", "#Shorts"])
@@ -927,6 +1036,8 @@ def main():
         if DRY_RUN:
             Path("out").mkdir(exist_ok=True)
             run(["cp", str(reel), f"out/{p['id']}_reel.mp4"])
+            if thumb:
+                run(["cp", str(thumb), f"out/{p['id']}_thumb.jpg"])
             print("DRY RUN made reel", f"{duration(reel):.0f}s", "|", yt_title, "|", plan["hook"])
             continue
         for name, ok, fn in (("youtube", yt is not None, lambda: yt_upload(yt, reel, yt_title, desc, tags)),
@@ -941,8 +1052,39 @@ def main():
                 entry[name + "_error"] = str(e)[:300]
                 print(name, "error:", e)
         if entry.get("youtube"):
+            vid = entry["youtube"]
+            if thumb:
+                try:
+                    from googleapiclient.http import MediaFileUpload
+                    yt.thumbnails().set(videoId=vid, media_body=MediaFileUpload(str(thumb), mimetype="image/jpeg")).execute()
+                    entry["thumb"] = True
+                    print("thumbnail -> set")
+                except Exception as e:
+                    print("thumbnail error:", str(e)[:300])
+            try:
+                entry["playlist"] = yt_add_to_playlist(yt, vid, pick_playlist(plan["title"] + " " + yt_title, plan.get("playlist")))
+                print("playlist ->", entry["playlist"])
+            except Exception as e:
+                entry["playlist_error"] = str(e)[:200]
+                print("playlist error:", str(e)[:300])
             state.setdefault("uploads", []).append(datetime.datetime.now(datetime.timezone.utc).isoformat())
         state["done"][str(p["id"])] = entry
+        STATE.write_text(json.dumps(state, indent=1, ensure_ascii=False))
+    if yt is not None:  # put older Shorts into playlists too, up to 8 per run
+        n = 0
+        for e in state["done"].values():
+            if n >= 8:
+                break
+            if e.get("youtube") and not e.get("playlist"):
+                try:
+                    e["playlist"] = yt_add_to_playlist(yt, e["youtube"], pick_playlist(e.get("title", "")))
+                    e.pop("playlist_error", None)
+                    n += 1
+                except Exception as ex:
+                    print("playlist backfill stopped:", str(ex)[:300])
+                    break
+        if n:
+            print("added", n, "older Shorts to playlists")
         STATE.write_text(json.dumps(state, indent=1, ensure_ascii=False))
 
 
