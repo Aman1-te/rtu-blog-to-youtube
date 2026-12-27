@@ -117,17 +117,22 @@ def fetch_post(pid):
 
 def gemini_plan(p, title, excerpt):
     text = clean(p["content"]["rendered"])[:7000]
-    prompt = f"""You write 30-50 second Instagram Reel / YouTube Shorts scripts for "Rama Tech Ultimate", a web design and
+    prompt = f"""You write 20-35 second Instagram Reel / YouTube Shorts scripts for "Rama Tech Ultimate", a web design and
 digital marketing agency in New Delhi. Turn this blog post into one fast, punchy reel script.
 
 Rules:
 - Narration: energetic, conversational Hindi in Devanagari, like a young Indian expert talking fast to camera.
   Keep common English tech words in English (Latin script): website, SEO, Google Ads, Instagram, leads, etc.
-- hook: 1 short Hindi sentence (max 14 words) that makes people stop scrolling (a question or a surprising fact).
-- points: 4 or 5 of the most useful takeaways. Each has text (English, max 5 words, shown on screen),
-  say (ONE Hindi sentence, max 16 words) and photo (2-3 English words to search a stock photo for this point).
-- cta: 1 short Hindi sentence telling people the full guide link is in bio / description and to follow.
-- Total spoken words about 70-110. No phone numbers, no prices that are not in the post.
+- hook: the first 2 seconds decide everything. ONE Hindi sentence of max 10 words that a small business owner
+  cannot scroll past: a costly mistake they are probably making, a myth, a surprising number from the post, or a
+  direct "you" question. Never start with greetings, "aaj hum", "is video mein" or the topic's name.
+  Good: "आपकी website ग्राहक भगा रही है, और आपको पता भी नहीं!"  Bad: "आज हम SEO के बारे में जानेंगे।"
+- points: 3 or 4 of the most useful, specific takeaways (numbers, examples, do-this-not-that). Each has text
+  (English, max 4 words, shown on screen), say (ONE Hindi sentence, max 12 words, no filler) and photo
+  (2-3 English words to search a stock photo for this point).
+- cta: 1 short Hindi line that asks viewers to comment one word or answer a quick question (e.g. "आपकी website
+  कितनी पुरानी है? Comment करो!") and to follow for more.
+- Total spoken words 45-70. Fast, no repetition. No phone numbers, no prices that are not in the post.
 - Also: label (English, max 4 words, e.g. "5 Quick Tips"), caption (Hinglish, 2-3 short lines for Instagram/Facebook),
   hashtags (8-12, each starting with #, most relevant first).
 - YouTube SEO:
@@ -662,7 +667,8 @@ def render_scene(idx, heading, tagline, pics, pic_times, cards, card_times, audi
         return n - 1
 
     b = add_png(base_layer(heading if cards else "", tagline), "base")
-    filt.append(f"[{b}:v]format=rgba,fade=in:st=0:d=0.15:alpha=1[l0];[bg][l0]overlay=0:0[v0]")
+    fade = ",fade=in:st=0:d=0.15:alpha=1" if idx else ""  # the first scene shows at once: no blank first frame
+    filt.append(f"[{b}:v]format=rgba{fade}[l0];[bg][l0]overlay=0:0[v0]")
     prev = "v0"
     # pictures: each fades in over the previous one, with a small pop-in
     for k, (pic, T) in enumerate(zip(pics, pic_times)):
@@ -707,7 +713,9 @@ def _clip(folder):
     return found[0] if found else None
 
 
-INTRO, OUTRO = _clip("intro"), _clip("outro")
+# the intro is off by default: Shorts must open on the hook, or people swipe away in the first second
+INTRO = _clip("intro") if os.environ.get("USE_INTRO", "0") == "1" else None
+OUTRO = _clip("outro") if os.environ.get("USE_OUTRO", "1") == "1" else None
 
 
 def speech_bounds(src):
