@@ -968,9 +968,24 @@ def yt_playlist_id(yt, name):
 
 def yt_add_to_playlist(yt, video_id, name):
     pid = yt_playlist_id(yt, name)
-    yt.playlistItems().insert(part="snippet", body={"snippet": {"playlistId": pid, "resourceId": {
-        "kind": "youtube#video", "videoId": video_id}}}).execute()
-    return name
+    body = {"snippet": {"playlistId": pid, "resourceId": {"kind": "youtube#video", "videoId": video_id}}}
+    last = None
+    for k in range(5):  # YouTube often answers 409 for a moment after a playlist/video is new: check, wait, retry
+        try:
+            have = yt.playlistItems().list(part="id", playlistId=pid, videoId=video_id, maxResults=1).execute()
+            if have.get("items"):
+                return name
+        except Exception:
+            pass
+        try:
+            yt.playlistItems().insert(part="snippet", body=body).execute()
+            return name
+        except Exception as e:
+            last = e
+            if "409" not in str(e) and "SERVICE_UNAVAILABLE" not in str(e):
+                raise
+            time.sleep(6 * (k + 1))
+    raise last
 
 
 def youtube():
@@ -1145,14 +1160,17 @@ def main():
         for e in state["done"].values():
             if n >= 8:
                 break
-            if e.get("youtube") and not e.get("playlist"):
+            if e.get("youtube") and not e.get("playlist") and e.get("pl_tries", 0) < 3:
+                e["pl_tries"] = e.get("pl_tries", 0) + 1
                 try:
                     e["playlist"] = yt_add_to_playlist(yt, e["youtube"], pick_playlist(e.get("title", "")))
                     e.pop("playlist_error", None)
                     n += 1
                 except Exception as ex:
-                    print("playlist backfill stopped:", str(ex)[:300])
-                    break
+                    e["playlist_error"] = str(ex)[:200]
+                    print("playlist backfill error:", str(ex)[:300])
+                    if "403" in str(ex) or "quota" in str(ex).lower():
+                        break
         if n:
             print("added", n, "older Shorts to playlists")
         STATE.write_text(json.dumps(state, indent=1, ensure_ascii=False))
