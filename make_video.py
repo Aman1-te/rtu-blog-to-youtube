@@ -803,56 +803,126 @@ def build_reel(p, plan, work):
 
 
 # ------------------------------------------------------------------ thumbnail
+def presenter_face():
+    """A square crop of the presenter's face from the intro clip (used on thumbnails)."""
+    src = _clip("intro")
+    if src is None:
+        return None
+    out = Path(tempfile.gettempdir()) / "rtu_face.jpg"
+    if not out.exists():
+        try:
+            run(["ffmpeg", "-y", "-ss", "2.5", "-i", str(src), "-frames:v", "1", str(out)])
+        except Exception:
+            return None
+    try:
+        im = Image.open(out).convert("RGB")
+    except Exception:
+        return None
+    w, h = im.size
+    side = int(w * 0.62)
+    cx, cy = w // 2, int(h * 0.25)
+    return im.crop((cx - side // 2, max(0, cy - side // 2), cx + side // 2, max(0, cy - side // 2) + side))
+
+
 def make_thumb(plan, pic, work):
-    """1080x1920 cover: photo full-bleed, dark fade, big 2-4 word text, brand band."""
-    img = Image.new("RGB", (W, H), NAVY)
-    if pic is not None:
-        img = ImageOps.fit(pic.convert("RGB"), (W, H), Image.LANCZOS)
-    shade = Image.new("L", (W, H), 0)
-    sd = ImageDraw.Draw(shade)
+    """1080x1920 eye-catching cover: bright gradient, framed blog photo, huge text on a yellow bar, presenter face."""
+    img = Image.new("RGB", (W, H))
+    top, bot = (20, 48, 140), (110, 18, 120)
+    g = ImageDraw.Draw(img)
     for y in range(H):
         t = y / H
-        sd.line([(0, y), (W, y)], fill=int(90 + 150 * max(0.0, (t - 0.25) / 0.75) ** 0.8))
-    img.paste(Image.new("RGB", (W, H), (6, 14, 34)), (0, 0), shade)
+        g.line([(0, y), (W, y)], fill=tuple(int(top[i] + (bot[i] - top[i]) * t) for i in range(3)))
+    ov = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    od = ImageDraw.Draw(ov)
+    for k in range(-H, W, 90):  # light diagonal stripes
+        od.line([(k, 0), (k + H, H)], fill=(255, 255, 255, 14), width=34)
+    od.ellipse([W - 520, -260, W + 260, 520], fill=(255, 140, 26, 60))
+    od.ellipse([-300, H - 700, 420, H + 20], fill=(0, 200, 255, 45))
+    img = Image.alpha_composite(img.convert("RGBA"), ov)
     d = ImageDraw.Draw(img)
-    d.rectangle([0, 0, W, 16], fill=ORANGE)
-    text = str(plan.get("thumb") or plan.get("label") or plan["title"]).strip().upper()
+
+    # photo panel, slightly tilted, with white frame and shadow
+    if pic is not None:
+        pw, ph = W - 140, 760
+        ph_img = ImageOps.fit(pic.convert("RGB"), (pw, ph), Image.LANCZOS)
+        fr = Image.new("RGBA", (pw + 28, ph + 28), (255, 255, 255, 255))
+        m = Image.new("L", ph_img.size, 0)
+        ImageDraw.Draw(m).rounded_rectangle([0, 0, pw - 1, ph - 1], 28, fill=255)
+        fr.paste(ph_img, (14, 14), m)
+        fm = Image.new("L", fr.size, 0)
+        ImageDraw.Draw(fm).rounded_rectangle([0, 0, fr.width - 1, fr.height - 1], 38, fill=255)
+        fr.putalpha(fm)
+        fr = fr.rotate(-3, resample=Image.BICUBIC, expand=True)
+        sh = Image.new("RGBA", (fr.width + 80, fr.height + 80), (0, 0, 0, 0))
+        sh.paste((0, 0, 0, 170), (40, 56), fr.split()[3])
+        sh = sh.filter(ImageFilter.GaussianBlur(22))
+        x0, y0 = (W - fr.width) // 2, 120
+        img.alpha_composite(sh, (x0 - 40, y0 - 40))
+        img.alpha_composite(fr, (x0, y0))
+    d = ImageDraw.Draw(img)
+
+    # red tag
+    tag = str(plan.get("label") or "MUST WATCH").upper()
+    tf = font(46, True, tag)
+    tw = d.textlength(tag, font=tf)
+    d.rounded_rectangle([60, 870, 60 + tw + 60, 870 + 84], 20, fill=(226, 32, 40))
+    d.text((90, 880), tag, font=tf, fill=WHITE)
+
+    # headline: white lines + last line on a yellow bar
+    text = str(plan.get("thumb") or plan.get("title")).strip().upper()
     size = 150
-    while size > 70:
+    while size > 72:
         f = font(size, True, text)
         lines = wrap(d, text, f, W - 2 * PAD)
-        if len(lines) <= 4 and all(d.textlength(l, font=f) <= W - 2 * PAD for l in lines):
+        if len(lines) <= 3 and len(lines) * (int(size * 1.18) + 14) <= 600:
             break
         size -= 8
-    lh = int(size * 1.15)
-    y = int(H * 0.60) - len(lines) * lh // 2
+    lh = int(size * 1.18)
+    y = 1000
     for k, line in enumerate(lines):
-        tw = d.textlength(line, font=f)
-        x = (W - tw) // 2
-        col = (255, 214, 10) if k == len(lines) - 1 else WHITE
-        d.text((x, y), line, font=f, fill=col, stroke_width=10, stroke_fill=(0, 0, 0))
-        y += lh
-    lab = str(plan.get("label") or "").upper()
-    if lab:
-        lf = font(44, True, lab)
-        tw = d.textlength(lab, font=lf)
-        d.rounded_rectangle([(W - tw) // 2 - 30, y + 30, (W + tw) // 2 + 30, y + 110], 40, fill=ORANGE)
-        d.text(((W - tw) // 2, y + 42), lab, font=lf, fill=WHITE)
+        lw = d.textlength(line, font=f)
+        x = (W - lw) // 2
+        if k == len(lines) - 1:
+            bar = Image.new("RGBA", (int(lw) + 70, lh + 10), (255, 214, 10, 255))
+            bar = bar.rotate(2, resample=Image.BICUBIC, expand=True)
+            img.alpha_composite(bar, (int(x) - 35, y - 8))
+            d = ImageDraw.Draw(img)
+            d.text((x, y), line, font=f, fill=(15, 15, 30))
+        else:
+            d.text((x, y), line, font=f, fill=WHITE, stroke_width=9, stroke_fill=(0, 0, 0))
+        y += lh + 14
+
+    # presenter face in a ring, bottom right; brand at bottom left
+    face = presenter_face()
+    if face is not None:
+        s = 250
+        fc = face.resize((s, s), Image.LANCZOS)
+        cm = Image.new("L", (s, s), 0)
+        ImageDraw.Draw(cm).ellipse([0, 0, s - 1, s - 1], fill=255)
+        ring = Image.new("RGBA", (s + 36, s + 36), (0, 0, 0, 0))
+        ImageDraw.Draw(ring).ellipse([0, 0, s + 35, s + 35], fill=ORANGE + (255,))
+        ImageDraw.Draw(ring).ellipse([10, 10, s + 25, s + 25], fill=WHITE + (255,))
+        ring.paste(fc, (18, 18), cm)
+        img.alpha_composite(ring, (W - s - 90, H - s - 62))
+    d = ImageDraw.Draw(img)
     lg = logo_image()
+    bx = 60
     if lg is not None:
-        s = 150
-        lg = lg.resize((s, int(s * lg.height / lg.width)))
-        img.paste(lg, (W - s - 50, 60), lg)
-    d.rectangle([0, H - 90, W, H], fill=BLUE)
-    bf = font(36, True)
-    bt = "RAMA TECH ULTIMATE"
-    d.text(((W - d.textlength(bt, font=bf)) // 2, H - 72), bt, font=bf, fill=WHITE)
+        ls = 110
+        lg = lg.resize((ls, int(ls * lg.height / lg.width)))
+        img.alpha_composite(lg, (60, H - 118 - lg.height // 2 - 10))
+        bx = 60 + ls + 20
+    bf = font(40, True)
+    d.text((bx, H - 200), "RAMA TECH", font=bf, fill=WHITE)
+    d.text((bx, H - 150), "ULTIMATE", font=bf, fill=(255, 214, 10))
+    d.rectangle([0, H - 16, W, H], fill=ORANGE)
     out = work / "thumb.jpg"
+    rgb = img.convert("RGB")
     q = 90
-    img.save(out, quality=q)
+    rgb.save(out, quality=q)
     while out.stat().st_size > 1_900_000 and q > 50:
         q -= 10
-        img.save(out, quality=q)
+        rgb.save(out, quality=q)
     return out
 
 
