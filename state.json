@@ -78,17 +78,23 @@
    "youtube": "ootE2h_-kjY",
    "thumb": true,
    "playlist_error": "<HttpError 403 when requesting https://youtube.googleapis.com/youtube/v3/playlists?part=snippet&mine=true&maxResults=50&alt=json returned \"Request had insufficient authentication scopes.\". Details: \"["
+  },
+  "358": {
+   "title": "SEO vs Google Ads: Which Is Better for a New Business?",
+   "link": "https://ramatechultimate.com/seo-vs-google-ads/",
+   "youtube": "NfrTGq1T4B4",
+   "thumb": true,
+   "playlist_error": "<HttpError 409 when requesting https://youtube.googleapis.com/youtube/v3/playlistItems?part=snippet&alt=json returned \"Requested entity already exists\". Details: \"[{'message': 'Requested entity alread"
   }
  },
  "uploads": [
-  "2026-12-26T13:08:15.238428+00:00",
-  "2026-12-26T13:10:50.995673+00:00",
   "2026-12-26T16:50:28.925110+00:00",
   "2026-12-26T16:54:56.483719+00:00",
   "2026-12-27T02:10:54.523190+00:00",
   "2026-12-27T06:13:02.375318+00:00",
   "2026-12-27T08:35:13.709023+00:00",
   "2026-12-27T12:10:33.029276+00:00",
-  "2026-12-27T12:13:10.682964+00:00"
+  "2026-12-27T12:13:10.682964+00:00",
+  "2026-12-27T13:47:29.143859+00:00"
  ]
 }
