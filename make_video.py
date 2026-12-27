@@ -129,7 +129,8 @@ Rules:
   Good: "आपकी website ग्राहक भगा रही है, और आपको पता भी नहीं!"  Bad: "आज हम SEO के बारे में जानेंगे।"
 - points: 3 or 4 of the most useful, specific takeaways (numbers, examples, do-this-not-that). Each has text
   (English, max 4 words, shown on screen), say (ONE Hindi sentence, max 12 words, no filler) and photo
-  (2-3 English words to search a stock photo for this point).
+  (3-5 English words for a stock photo: a LITERAL, concrete scene with people, devices or a shop/office that shows
+  this point, e.g. "shop owner using smartphone", "woman typing laptop website"; never abstract ideas, symbols, signs or icons).
 - cta: 1 short Hindi line that asks viewers to comment one word or answer a quick question (e.g. "आपकी website
   कितनी पुरानी है? Comment करो!") and to follow for more.
 - Total spoken words 45-70. Fast, no repetition. No phone numbers, no prices that are not in the post.
@@ -455,6 +456,16 @@ def post_images(p):
 
 
 _used = set()
+BAD_PHOTO = {"sign", "signs", "symbol", "icon", "flag", "radiation", "radioactive", "hazard", "warning", "nuclear", "toxic",
+             "skull", "abstract", "texture", "pattern", "wallpaper", "background", "weapon", "gun", "blood", "drug", "cigarette"}
+
+
+def _photo_ok(text, query):
+    words = set(re.findall(r"[a-z]+", (text or "").lower()))
+    if words & BAD_PHOTO:
+        return False
+    q = {w for w in re.findall(r"[a-z]+", query.lower()) if len(w) > 2}
+    return not text or not q or bool(words & q)
 
 
 def pexels_photo(query):
@@ -464,7 +475,7 @@ def pexels_photo(query):
         r = requests.get("https://api.pexels.com/v1/search", headers={"Authorization": PEXELS_KEY},
                          params={"query": query, "per_page": 10, "orientation": "landscape"}, timeout=30)
         for ph in r.json().get("photos", []):
-            if ph["id"] in _used:
+            if ph["id"] in _used or not _photo_ok(ph.get("alt", ""), query):
                 continue
             _used.add(ph["id"])
             return load_img(ph["src"]["large"])
@@ -480,7 +491,7 @@ def pixabay_photo(query):
         r = requests.get("https://pixabay.com/api/", params={"key": PIXABAY_KEY, "q": query[:90], "image_type": "photo",
                                                             "orientation": "horizontal", "safesearch": "true", "per_page": 10}, timeout=30)
         for h in r.json().get("hits", []):
-            if ("pb", h["id"]) in _used:
+            if ("pb", h["id"]) in _used or not _photo_ok(h.get("tags", ""), query):
                 continue
             _used.add(("pb", h["id"]))
             return load_img(h.get("largeImageURL") or h["webformatURL"])
@@ -497,7 +508,7 @@ def openverse_photo(query):
         r = requests.get("https://api.openverse.org/v1/images/", headers=UA,
                          params={"q": query[:80], "license": "cc0,pdm", "page_size": 10, "aspect_ratio": "wide"}, timeout=30)
         for h in r.json().get("results", []):
-            if ("ov", h["id"]) in _used or (h.get("width") or 0) < 800:
+            if ("ov", h["id"]) in _used or (h.get("width") or 0) < 800 or not _photo_ok(h.get("title", ""), query):
                 continue
             _used.add(("ov", h["id"]))
             im = load_img(h["url"])
@@ -926,6 +937,16 @@ def make_thumb(plan, pic, work):
     return out
 
 
+def put_cover(reel, thumb, work, secs=0.6):
+    """Show the thumbnail design for the first moment of the reel (YouTube often uses an early frame as the Shorts cover)."""
+    out = work / "reel_cover.mp4"
+    run(["ffmpeg", "-y", "-i", str(reel), "-loop", "1", "-t", f"{secs}", "-i", str(thumb), "-filter_complex",
+         f"[1:v]scale={W}:{H},format=yuv420p[c];[0:v][c]overlay=0:0:enable='lt(t,{secs})'[v]",
+         "-map", "[v]", "-map", "0:a", "-c:v", "libx264", "-preset", "veryfast", "-crf", "21", "-pix_fmt", "yuv420p",
+         "-c:a", "copy", "-movflags", "+faststart", str(out)])
+    return out
+
+
 # ------------------------------------------------------------------ YouTube Shorts
 PLAYLISTS = {
     "Website Tips": ("website", "web design", "wordpress", "landing page", "domain", "hosting", "news portal", "ecommerce"),
@@ -1089,6 +1110,11 @@ def main():
         except Exception as e:
             thumb = None
             print("thumbnail make error:", e)
+        if thumb and os.environ.get("COVER_FRAME", "1") == "1":
+            try:
+                reel = put_cover(reel, thumb, work)
+            except Exception as e:
+                print("cover frame skipped:", e)
         link = p["link"]
         tags_h = [h if h.startswith("#") else "#" + h for h in plan.get("hashtags", [])][:10]
         hashtags = " ".join(tags_h + ["#RamaTechUltimate", "#DigitalMarketing", "#Shorts"])
