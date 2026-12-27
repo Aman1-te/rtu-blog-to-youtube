@@ -72,7 +72,8 @@ jobs:
           TTS_VOICE: hi-IN-MadhurNeural
           TTS_RATE: "+15%"
           GEMINI_VOICE: Puck
-          MAX_SECONDS: "58"
+          MAX_SECONDS: "40"
+          USE_INTRO: "0"
           SITE_URL: https://ramatechultimate.com
           MAX_PER_RUN: "2"
           DAILY_MAX: "9"
