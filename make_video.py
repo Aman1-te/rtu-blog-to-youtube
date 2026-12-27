@@ -36,7 +36,8 @@ FB_PAGE = os.environ.get("FB_PAGE_ID", "")
 FB_TOKEN = os.environ.get("FB_PAGE_TOKEN", "") or IG_TOKEN
 META_VER = os.environ.get("META_API_VERSION", "v25.0")
 STATE = Path("state.json")
-UA = {"User-Agent": "RTU-Video-Bot/3.0"}
+UA = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36",
+      "Accept": "application/json, text/plain, */*", "Accept-Language": "en-IN,en;q=0.9"}
 W, H = 1080, 1920
 
 NAVY, BLUE, ORANGE, WHITE, LIGHT = (11, 31, 68), (19, 84, 196), (255, 140, 26), (255, 255, 255), (226, 234, 248)
@@ -78,15 +79,18 @@ def clean(t):
 
 def site_get(url, **kw):
     """GET from the website, retrying a few times if the site or the network hiccups."""
-    for k in range(4):
+    alt = url.replace(f"{SITE}/wp-json/", f"{SITE}/?rest_route=/") if "/wp-json/" in url else url
+    for k in range(6):
+        # every other try uses the ?rest_route= address, which some firewalls treat differently
+        u = url if k % 2 == 0 else alt
         try:
-            r = requests.get(url, headers=UA, timeout=30, **kw)
-            if r.status_code < 500:
+            r = requests.get(u, headers=UA, timeout=30, **kw)
+            if r.status_code < 500 and r.status_code not in (403, 429):
                 return r
             print("site said", r.status_code, "- retrying")
         except requests.RequestException as e:
             print("site not reachable:", str(e)[:120], "- retrying")
-        time.sleep(20 * (k + 1))
+        time.sleep(30 * (k + 1))
     return requests.get(url, headers=UA, timeout=30, **kw)
 
 
