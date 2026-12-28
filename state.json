@@ -59,48 +59,61 @@
   "333": {
    "title": "Freelancer vs Agency for Website Development: Which Is Better?",
    "link": "https://ramatechultimate.com/freelancer-vs-agency-for-website-development/",
-   "youtube": "QMIO11RIdC8"
+   "youtube": "QMIO11RIdC8",
+   "pl_tries": 1,
+   "playlist": "Website Tips"
   },
   "331": {
    "title": "How Much Does a Business Website Cost in Delhi?",
    "link": "https://ramatechultimate.com/business-website-cost-in-delhi/",
-   "youtube": "XktOIGWM6AU"
+   "youtube": "XktOIGWM6AU",
+   "pl_tries": 1,
+   "playlist": "Website Tips"
   },
   "332": {
    "title": "WordPress Website Development Services: What You Get",
    "link": "https://ramatechultimate.com/wordpress-website-development-services/",
-   "youtube": "Rhg0mawLjw8"
+   "youtube": "Rhg0mawLjw8",
+   "pl_tries": 1,
+   "playlist": "Website Tips"
   },
   "356": {
    "title": "Technical SEO Audit: What It Is and Why Your Website Needs One",
    "link": "https://ramatechultimate.com/technical-seo-audit/",
-   "youtube": "AnYsC8vdNK4"
+   "youtube": "AnYsC8vdNK4",
+   "pl_tries": 1,
+   "playlist": "Website Tips"
   },
   "336": {
    "title": "Website Redesign Services: Signs Your Business Needs a New Website",
    "link": "https://ramatechultimate.com/website-redesign-services/",
-   "youtube": "AFZTdCFeouU"
+   "youtube": "AFZTdCFeouU",
+   "pl_tries": 1,
+   "playlist": "Website Tips"
   },
   "330": {
    "title": "How to Choose the Best Website Design Company in Delhi",
    "link": "https://ramatechultimate.com/best-website-design-company-in-delhi/",
    "youtube": "p6zMW4rB0fM",
    "thumb": true,
-   "playlist_error": "<HttpError 403 when requesting https://youtube.googleapis.com/youtube/v3/playlists?part=snippet&mine=true&maxResults=50&alt=json returned \"Request had insufficient authentication scopes.\". Details: \"["
+   "pl_tries": 1,
+   "playlist": "Website Tips"
   },
   "334": {
    "title": "eCommerce Website Development Cost in India",
    "link": "https://ramatechultimate.com/ecommerce-website-development-cost-india/",
    "youtube": "ootE2h_-kjY",
    "thumb": true,
-   "playlist_error": "<HttpError 403 when requesting https://youtube.googleapis.com/youtube/v3/playlists?part=snippet&mine=true&maxResults=50&alt=json returned \"Request had insufficient authentication scopes.\". Details: \"["
+   "pl_tries": 1,
+   "playlist": "Website Tips"
   },
   "358": {
    "title": "SEO vs Google Ads: Which Is Better for a New Business?",
    "link": "https://ramatechultimate.com/seo-vs-google-ads/",
    "youtube": "NfrTGq1T4B4",
    "thumb": true,
-   "playlist_error": "<HttpError 409 when requesting https://youtube.googleapis.com/youtube/v3/playlistItems?part=snippet&alt=json returned \"Requested entity already exists\". Details: \"[{'message': 'Requested entity alread"
+   "pl_tries": 1,
+   "playlist": "SEO Tips"
   },
   "335": {
    "title": "Landing Page Design Services: Pages That Turn Ads into Leads",
@@ -108,17 +121,29 @@
    "youtube": "LhyYCOLjFfA",
    "thumb": true,
    "playlist": "Google & Meta Ads"
+  },
+  "360": {
+   "title": "Google Ads for Small Business in India: Budget Guide",
+   "link": "https://ramatechultimate.com/google-ads-budget-small-business-india/",
+   "youtube": "rVS1ihv9CB0",
+   "thumb": true,
+   "playlist": "Google & Meta Ads"
+  },
+  "359": {
+   "title": "Google Ads Management Services: Cost and What’s Included",
+   "link": "https://ramatechultimate.com/google-ads-management-services-cost/",
+   "youtube": "xyijSK1XG_0",
+   "thumb": true,
+   "playlist": "Google & Meta Ads"
   }
  },
  "uploads": [
-  "2026-12-26T16:50:28.925110+00:00",
-  "2026-12-26T16:54:56.483719+00:00",
-  "2026-12-27T02:10:54.523190+00:00",
-  "2026-12-27T06:13:02.375318+00:00",
   "2026-12-27T08:35:13.709023+00:00",
   "2026-12-27T12:10:33.029276+00:00",
   "2026-12-27T12:13:10.682964+00:00",
   "2026-12-27T13:47:29.143859+00:00",
-  "2026-12-27T14:00:23.021754+00:00"
+  "2026-12-27T14:00:23.021754+00:00",
+  "2026-12-28T08:12:50.374695+00:00",
+  "2026-12-28T08:17:48.802991+00:00"
  ]
 }
