@@ -80,7 +80,7 @@ jobs:
           YT_PRIVACY: public
           YT_SYNTHETIC: "0"
           DRY_RUN: ${{ github.event.inputs.dry_run || '0' }}
-        run: python make_video.py
+        run: python -u make_video.py
       - name: Keep test video (dry run only)
         if: ${{ steps.gate.outputs.due == 'true' && github.event.inputs.dry_run == '1' }}
         uses: actions/upload-artifact@v4
