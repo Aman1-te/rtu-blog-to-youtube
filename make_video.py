@@ -104,10 +104,26 @@ def _via_reader(full_url):
     raise requests.RequestException(f"reader said {r.status_code}: {t[:80]}")
 
 
+BRIDGE = os.environ.get("SITE_BRIDGE_URL", "").strip()
+
+
+def _via_bridge(full_url):
+    """Our own Google Apps Script fetches the page from Google's servers (the host blocks GitHub's)."""
+    r = requests.get(BRIDGE, params={"u": full_url}, timeout=(15, 120))
+    d = r.json()
+    x = _Resp(d.get("body") or "")
+    x.status_code = int(d.get("status") or 0)
+    if d.get("pages"):
+        x.headers = {"X-WP-TotalPages": str(d["pages"])}
+    if x.status_code >= 500 or x.status_code in (0, 403, 429):
+        raise requests.RequestException(f"bridge got {x.status_code}")
+    return x
+
+
 def site_get(url, **kw):
     """GET from the website; if the site refuses GitHub's servers, go through a reader proxy instead."""
     alt = url.replace(f"{SITE}/wp-json/", f"{SITE}/?rest_route=/") if "/wp-json/" in url else url
-    for k in range(3):
+    for k in range(2 if BRIDGE else 3):
         u = url if k % 2 == 0 else alt
         try:
             r = requests.get(u, headers=UA, timeout=(10, 40), **kw)
@@ -118,6 +134,15 @@ def site_get(url, **kw):
             print("site not reachable:", str(e)[:120], "- retrying")
         time.sleep(10 * (k + 1))
     full = requests.Request("GET", url, params=kw.get("params")).prepare().url
+    if BRIDGE:
+        for k in range(3):
+            try:
+                r = _via_bridge(full)
+                print("site fetched through Google bridge")
+                return r
+            except Exception as e:
+                print("bridge failed:", str(e)[:120])
+                time.sleep(10 * (k + 1))
     for k in range(4):
         try:
             r = _via_reader(full)
