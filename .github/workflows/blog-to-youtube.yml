@@ -2,8 +2,7 @@ name: Blog to Reels
 
 on:
   schedule:
-    - cron: "17 */2 * * *"   # main slot every 2 hours
-    - cron: "47 */2 * * *"   # backup 30 min later, runs only if the main slot was missed
+    - cron: "5,35 1-17 * * *"   # every 30 min, 6:35 AM - 11:05 PM IST; the gate decides if a slot is due
   workflow_dispatch:
     inputs:
       dry_run:
@@ -30,6 +29,7 @@ jobs:
         id: gate
         env:
           SOURCE: ${{ github.event.inputs.source }}
+          SLOTS: "07:20,09:05,10:50,12:35,14:20,16:05,17:50,19:35,21:20"
         run: |
           python3 - <<'PY' >> "$GITHUB_OUTPUT"
           import json, datetime, os
@@ -38,10 +38,16 @@ jobs:
               ups = [datetime.datetime.fromisoformat(t) for t in json.load(open("state.json")).get("uploads", [])]
           except Exception:
               ups = []
-          ups = [t for t in ups if now - t < datetime.timedelta(days=1)]
+          # Shorts go out only 7 AM - 11 PM IST, one per slot (when people are on YouTube)
+          ist = (now + datetime.timedelta(hours=5, minutes=30)).replace(tzinfo=None)
+          day0 = ist.replace(hour=7, minute=0, second=0, microsecond=0)
+          if ist < day0:
+              day0 -= datetime.timedelta(days=1)
+          slots = [tuple(int(x) for x in s.split(":")) for s in os.environ["SLOTS"].split(",")]
+          passed = sum(1 for h, m in slots if day0.replace(hour=h, minute=m) <= ist)
+          done = sum(1 for t in ups if (t + datetime.timedelta(hours=5, minutes=30)).replace(tzinfo=None) >= day0)
           manual = os.environ.get("GITHUB_EVENT_NAME") == "workflow_dispatch" and os.environ.get("SOURCE", "manual") != "cron"
-          recent = bool(ups) and now - max(ups) < datetime.timedelta(minutes=95)
-          due = manual or (len(ups) < 9 and not recent)
+          due = manual or (7 <= ist.hour < 23 and done < min(passed, 9))
           print("due=" + ("true" if due else "false"))
           PY
       - uses: actions/setup-python@v5
@@ -78,6 +84,7 @@ jobs:
           SITE_URL: https://ramatechultimate.com
           MAX_PER_RUN: "2"
           DAILY_MAX: "9"
+          SLOTS: "07:20,09:05,10:50,12:35,14:20,16:05,17:50,19:35,21:20"
           YT_PRIVACY: public
           YT_SYNTHETIC: "0"
           DRY_RUN: ${{ github.event.inputs.dry_run || '0' }}
