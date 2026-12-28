@@ -179,13 +179,17 @@ def fetch_post(pid):
 
 def gemini_plan(p, title, excerpt):
     text = clean(p["content"]["rendered"])[:7000]
+    tip = bool(p.get("is_tip"))
+    who = ("any Indian smartphone user (students, job seekers, shop owners, parents)" if tip else
+           "small business owners AND ordinary Indians who use phones and the internet")
     prompt = f"""You write 20-35 second Instagram Reel / YouTube Shorts scripts for "Rama Tech Ultimate", a web design and
-digital marketing agency in New Delhi. Turn this blog post into one fast, punchy reel script.
+digital marketing agency in New Delhi. Turn this post into one fast, punchy reel script that does well in the Shorts FEED
+(people scrolling for fun, not searching). Viewer: {who}. Use the most surprising, everyday-life angle of the topic.
 
 Rules:
 - Narration: energetic, conversational Hindi in Devanagari, like a young Indian expert talking fast to camera.
   Keep common English tech words in English (Latin script): website, SEO, Google Ads, Instagram, leads, etc.
-- hook: the first 2 seconds decide everything. ONE Hindi sentence of max 10 words that a small business owner
+- hook: the first 2 seconds decide everything. ONE Hindi sentence of max 10 words that the viewer
   cannot scroll past: a costly mistake they are probably making, a myth, a surprising number from the post, or a
   direct "you" question. Never start with greetings, "aaj hum", "is video mein" or the topic's name.
   Good: "आपकी website ग्राहक भगा रही है, और आपको पता भी नहीं!"  Bad: "आज हम SEO के बारे में जानेंगे।"
@@ -199,13 +203,15 @@ Rules:
 - thumb: thumbnail text, 2-4 punchy words in English or Hinglish (Latin script only), e.g. "WEBSITE = ZERO LEADS?",
   "SEO KA SECRET", "STOP THIS MISTAKE". It must make people curious to tap.
 - playlist: exactly one of: "Website Tips", "SEO Tips", "Social Media Marketing", "Google & Meta Ads",
-  "Digital Marketing Tips" (pick the closest; use the last one if none fits).
+  "Tech Tips & AI Tools", "Digital Marketing Tips" (pick the closest; use the last one if none fits).
 - Also: label (English, max 4 words, e.g. "5 Quick Tips"), caption (Hinglish, 2-3 short lines for Instagram/Facebook),
   hashtags (8-12, each starting with #, most relevant first).
 - YouTube SEO:
-  * yt_title: max 70 characters. START with the exact main search phrase Indians type on YouTube for this topic
-    (English or Hinglish, e.g. "News Website Kaise Banaye"), then " | " and a short Hindi benefit. No emojis, no ALL CAPS,
-    no clickbait that the video does not deliver.
+  * yt_title: max 70 characters, Hinglish in Latin script, written for the Shorts feed: a curiosity hook that makes
+    people stop scrolling (a mistake, a secret, a surprising result, a "you" question), then " | " and the main search
+    phrase. Good: "Ye Galti Aapki Website Ko Zero Bana Rahi Hai | Website Design Tips",
+    "Google Aapke Baare Mein Ye Sab Jaanta Hai | Google Privacy". Bad: "SEO Packages in India | सही पैकेज चुनें".
+    Max one emoji, no ALL CAPS sentences, and it must be true to the video (no fake clickbait).
   * yt_intro: 2 sentences in Hinglish that contain the main search phrase in the first 10 words (shown in search results).
   * yt_description: 150-220 words in Hinglish (Hindi in Devanagari + English keywords), explaining the topic in more depth
     than the reel, naturally using the main phrase and 3-4 related phrases. Plain text, short paragraphs separated by \n\n.
@@ -315,6 +321,53 @@ def fallback_plan(p, title, excerpt):
     return {"hook": tr[0], "hook_photo": title, "label": f"{len(pts)} Key Points", "points": pts,
             "cta": "पूरी गाइड का link description और bio में है। ऐसी और tips के लिए follow कीजिए।",
             "yt_title": title, "caption": title, "hashtags": []}
+
+
+def _gemini_json(prompt, temp=1.0):
+    body = {"contents": [{"parts": [{"text": prompt}]}],
+            "generationConfig": {"responseMimeType": "application/json", "temperature": temp}}
+    for rnd in range(3):
+        if rnd:
+            time.sleep(20 * rnd)
+        for model in GEMINI_MODELS:
+            try:
+                r = requests.post(f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
+                                  params={"key": GEMINI_KEY}, json=body, timeout=120)
+                if r.status_code != 200:
+                    continue
+                raw = r.json()["candidates"][0]["content"]["parts"][0]["text"]
+                return json.loads(raw[raw.find("{"):raw.rfind("}") + 1])
+            except Exception as e:
+                print("tip gemini:", str(e)[:150])
+    return None
+
+
+def tip_post(state):
+    """A 'virtual post' for a broad tech-tip Short (AI tools, phone tricks, Google, Instagram) - these get far more
+    views in the Shorts feed than service topics. Returns None if Gemini is unavailable."""
+    if not GEMINI_KEY:
+        return None
+    past = [t.get("title", "") for t in state.get("tips", [])][-60:]
+    prompt = f"""Pick ONE fresh topic for a viral Hindi YouTube Short by "Rama Tech Ultimate" (a Delhi web design and digital
+marketing agency) and write the facts for it. The topic must interest almost any Indian smartphone user, like these that
+already went well on the channel: "Instagram par video viral kaise kare", "5 websites everyone should know",
+"Google aapke baare mein kya jaanta hai", "Incognito mode actually kya karta hai", "AI ke saath kya share na kare",
+"phone ki secret settings". Rotate between: free AI tools, hidden Android/iPhone settings, Google/Gmail/Chrome/WhatsApp
+tricks, online safety and scams, Instagram/YouTube growth basics, useful free websites, how the internet works.
+Accuracy matters more than hype: only long-established, widely known tools and features that really exist and are free;
+no prices, no dates, no claims that may be outdated, nothing illegal or risky. Do NOT repeat or closely resemble these
+past topics: {json.dumps(past, ensure_ascii=False)}
+Return only JSON: {{"title": "English or Hinglish topic title, max 60 characters",
+"summary": "one sentence", "body": "220-320 words in English: the concrete facts, steps or tool names the Short will use"}}"""
+    d = _gemini_json(prompt)
+    if not d or not d.get("title") or not d.get("body"):
+        return None
+    now = datetime.datetime.now(datetime.timezone.utc)
+    paras = "".join(f"<p>{html.escape(x)}</p>" for x in str(d["body"]).split("\n") if x.strip())
+    return {"id": "tip-" + now.strftime("%Y%m%d%H%M"), "is_tip": True, "link": SITE, "date": now.isoformat(),
+            "title": {"rendered": html.escape(str(d["title"])[:80])},
+            "excerpt": {"rendered": html.escape(str(d.get("summary", "")))},
+            "content": {"rendered": paras}, "_embedded": {"wp:term": [[{"name": "Tech Tips"}]]}}
 
 
 def make_plan(p):
@@ -1025,6 +1078,8 @@ PLAYLISTS = {
     "SEO Tips": ("seo", "google ranking", "rank", "keyword", "backlink", "local seo", "google business"),
     "Social Media Marketing": ("instagram", "facebook", "social media", "reels", "youtube", "linkedin", "whatsapp"),
     "Google & Meta Ads": ("ads", "ppc", "campaign", "meta ads", "google ads", "lead generation"),
+    "Tech Tips & AI Tools": ("ai tool", "chatgpt", "gemini", "smartphone", "android", "iphone", "phone trick", "gmail",
+                             "google trick", "tech tip", "app "),
     "Digital Marketing Tips": (),
 }
 
@@ -1163,7 +1218,15 @@ def main():
     recent = (now + datetime.timedelta(hours=5, minutes=30) - datetime.timedelta(days=2)).replace(tzinfo=None).isoformat()
     new_p = sorted([p for p in posts if p["date"] >= recent], key=lambda p: p["date"], reverse=True)
     old_p = sorted([p for p in posts if p["date"] < recent], key=lambda p: p["date"])
-    todo = [fetch_post(p["id"]) for p in (new_p + old_p)[:per_run]]
+    tips_day = [t for t in state.get("tips", []) if now - datetime.datetime.fromisoformat(t["at"]) < datetime.timedelta(days=1)]
+    want_tips = int(os.environ.get("TIPS_PER_DAY", "1")) if posts else int(os.environ.get("TIPS_WHEN_NO_BLOGS", "4"))
+    todo = []
+    if len(tips_day) < want_tips:
+        tp = tip_post(state)
+        if tp:
+            todo.append(tp)
+            print("tech-tip Short:", clean(tp["title"]["rendered"]))
+    todo += [fetch_post(p["id"]) for p in (new_p + old_p)[:per_run - len(todo)]]
     print(f"{len(posts)} blogs still waiting for a video")
     if not todo:
         print("No new posts.")
@@ -1177,6 +1240,9 @@ def main():
     yt = youtube() if (have_yt and not DRY_RUN) else None
     for p in todo:
         plan = make_plan(p)
+        if p.get("is_tip") and not plan.get("points"):
+            print("tech-tip script failed - skipped")
+            continue
         work = Path(tempfile.mkdtemp())
         reel, thumb_pic = build_reel(p, plan, work)
         try:
@@ -1190,16 +1256,17 @@ def main():
             except Exception as e:
                 print("cover frame skipped:", e)
         link = p["link"]
+        is_tip = bool(p.get("is_tip"))
         tags_h = [h if h.startswith("#") else "#" + h for h in plan.get("hashtags", [])][:10]
         hashtags = " ".join(tags_h + ["#RamaTechUltimate", "#DigitalMarketing", "#Shorts"])
-        caption = f"{plan.get('caption') or plan['title']}\n\n📖 पूरी गाइड: link in bio\n\n{hashtags}"
+        caption = (f"{plan.get('caption') or plan['title']}\n\n" + ("" if is_tip else "📖 पूरी गाइड: link in bio\n\n") + hashtags)
         no_s = [h for h in tags_h if h.lower() != "#shorts"]
         yt_tags_h = no_s[:3] + ["#Shorts"]
         point_lines = "\n".join(f"✅ {pt.get('text', '')} – {pt.get('say', '')}" for pt in plan.get("points", []))
         intro = plan.get("yt_intro") or plan.get("caption") or plan["excerpt"]
         long_d = plan.get("yt_description") or plan["excerpt"]
         keywords = [k.strip() for k in plan.get("yt_keywords", []) if isinstance(k, str) and k.strip()]
-        desc = (f"{intro}\n\n📖 पूरी गाइड पढ़ें: {link}\n\n"
+        desc = (f"{intro}\n\n" + ("" if is_tip else f"📖 पूरी गाइड पढ़ें: {link}\n\n") +
                 f"🎯 इस Short में आप जानेंगे:\n{point_lines}\n\n"
                 f"📝 {plan['title']}\n{long_d}\n\n"
                 + (f"🔎 Related searches: {', '.join(keywords[:12])}\n\n" if keywords else "")
@@ -1247,13 +1314,19 @@ def main():
                 except Exception as e:
                     print("thumbnail error:", str(e)[:300])
             try:
-                entry["playlist"] = yt_add_to_playlist(yt, vid, pick_playlist(plan["title"] + " " + yt_title, plan.get("playlist")))
+                entry["playlist"] = yt_add_to_playlist(yt, vid, "Tech Tips & AI Tools" if is_tip else
+                                                       pick_playlist(plan["title"] + " " + yt_title, plan.get("playlist")))
                 print("playlist ->", entry["playlist"])
             except Exception as e:
                 entry["playlist_error"] = str(e)[:200]
                 print("playlist error:", str(e)[:300])
             state.setdefault("uploads", []).append(datetime.datetime.now(datetime.timezone.utc).isoformat())
-        state["done"][str(p["id"])] = entry
+            if is_tip:
+                state.setdefault("tips", []).append({"at": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+                                                     "title": plan["title"], "youtube": vid})
+                state["tips"] = state["tips"][-120:]
+        if not is_tip:
+            state["done"][str(p["id"])] = entry
         STATE.write_text(json.dumps(state, indent=1, ensure_ascii=False))
     if yt is not None:  # put older Shorts into playlists too, up to 8 per run
         n = 0
