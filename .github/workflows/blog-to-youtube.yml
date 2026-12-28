@@ -73,6 +73,7 @@ jobs:
           TTS_RATE: "+15%"
           GEMINI_VOICE: Puck
           MAX_SECONDS: "40"
+          SITE_BRIDGE_URL: "https://script.google.com/macros/s/AKfycbz4t7wJbtrv3CWnZGZHQveH9wzH9ZfwSdBdGKf2BcxjI1mZaI4R1fitlLSC5iuwtecgPA/exec"
           USE_INTRO: "0"
           SITE_URL: https://ramatechultimate.com
           MAX_PER_RUN: "2"
