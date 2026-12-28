@@ -1115,6 +1115,8 @@ def fb_upload(path, description):
 
 # ------------------------------------------------------------------ main
 def main():
+    import faulthandler, sys
+    faulthandler.dump_traceback_later(240, repeat=True, file=sys.stderr)  # if a step hangs, the log shows where
     state = json.loads(STATE.read_text()) if STATE.exists() else {"done": {}}
     # catch-up: GitHub sometimes skips scheduled runs, so a run may make 2 videos, but never more than DAILY_MAX a day
     now = datetime.datetime.now(datetime.timezone.utc)
