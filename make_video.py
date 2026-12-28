@@ -323,16 +323,22 @@ def fallback_plan(p, title, excerpt):
             "yt_title": title, "caption": title, "hashtags": []}
 
 
-def _gemini_json(prompt, temp=1.0):
+def _gemini_json(prompt, temp=0.9):
+    """Small JSON answer from Gemini, with a hard time limit so a slow model can never hold up the run."""
     body = {"contents": [{"parts": [{"text": prompt}]}],
-            "generationConfig": {"responseMimeType": "application/json", "temperature": temp}}
-    for rnd in range(3):
+            "generationConfig": {"responseMimeType": "application/json", "temperature": temp, "maxOutputTokens": 2048}}
+    end = time.time() + 300
+    for rnd in range(2):
         if rnd:
-            time.sleep(20 * rnd)
+            time.sleep(15)
         for model in GEMINI_MODELS:
+            left = end - time.time()
+            if left < 20:
+                print("tip gemini: out of time")
+                return None
             try:
                 r = requests.post(f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
-                                  params={"key": GEMINI_KEY}, json=body, timeout=120)
+                                  params={"key": GEMINI_KEY}, json=body, timeout=(10, min(75, left)))
                 if r.status_code != 200:
                     continue
                 raw = r.json()["candidates"][0]["content"]["parts"][0]["text"]
