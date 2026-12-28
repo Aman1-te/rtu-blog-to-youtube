@@ -1221,6 +1221,22 @@ def fb_upload(path, description):
 
 
 # ------------------------------------------------------------------ main
+IST = datetime.timedelta(hours=5, minutes=30)
+SLOTS = [tuple(int(x) for x in t.split(":")) for t in
+         os.environ.get("SLOTS", "07:20,09:05,10:50,12:35,14:20,16:05,17:50,19:35,21:20").split(",") if t.strip()]
+
+
+def day_slots(now, ups):
+    """Shorts go out 7 AM - 11 PM IST at fixed slots. Returns (uploads since today's 7 AM IST, slots passed so far)."""
+    ist = (now + IST).replace(tzinfo=None)
+    day0 = ist.replace(hour=7, minute=0, second=0, microsecond=0)
+    if ist < day0:
+        day0 -= datetime.timedelta(days=1)
+    passed = sum(1 for h, m in SLOTS if day0.replace(hour=h, minute=m) <= ist)
+    done = sum(1 for t in ups if (t + IST).replace(tzinfo=None) >= day0)
+    return done, passed
+
+
 def main():
     import faulthandler, sys
     faulthandler.dump_traceback_later(240, repeat=True, file=sys.stderr)  # if a step hangs, the log shows where
@@ -1228,14 +1244,15 @@ def main():
     # catch-up: GitHub sometimes skips scheduled runs, so a run may make 2 videos, but never more than DAILY_MAX a day
     now = datetime.datetime.now(datetime.timezone.utc)
     ups = [datetime.datetime.fromisoformat(t) for t in state.get("uploads", [])]
-    ups = [t for t in ups if now - t < datetime.timedelta(days=1)]
+    ups = [t for t in ups if now - t < datetime.timedelta(days=2)]
     state["uploads"] = [t.isoformat() for t in ups]
-    left = int(os.environ.get("DAILY_MAX", "9")) - len(ups)
+    done_today, passed = day_slots(now, ups)
+    left = int(os.environ.get("DAILY_MAX", "9")) - done_today
     if left <= 0 and not DRY_RUN:
-        print("Daily limit reached - skipping this run.")
+        print("Today's Shorts are all done - skipping this run.")
         return
-    behind = not ups or now - max(ups) > datetime.timedelta(hours=3)
-    per_run = max(1, min(MAX_PER_RUN if behind else 1, left)) if not DRY_RUN else 1
+    # catch-up: if 2+ slots were missed (GitHub skipped runs), make 2 videos in this run
+    per_run = max(1, min(MAX_PER_RUN if passed - done_today >= 2 else 1, left)) if not DRY_RUN else 1
     posts = [p for p in fetch_posts() if str(p["id"]) not in state["done"] and (not START_AFTER or p["date"] >= START_AFTER)]
     # brand-new blogs (last 2 days) first, newest first; then the old backlog, oldest first
     recent = (now + datetime.timedelta(hours=5, minutes=30) - datetime.timedelta(days=2)).replace(tzinfo=None).isoformat()
