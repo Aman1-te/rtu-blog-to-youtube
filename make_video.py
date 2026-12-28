@@ -1008,10 +1008,14 @@ def make_thumb(plan, pic, work):
 def put_cover(reel, thumb, work, secs=0.6):
     """Show the thumbnail design for the first moment of the reel (YouTube often uses an early frame as the Shorts cover)."""
     out = work / "reel_cover.mp4"
-    run(["ffmpeg", "-y", "-i", str(reel), "-loop", "1", "-t", f"{secs}", "-i", str(thumb), "-filter_complex",
-         f"[1:v]scale={W}:{H},format=yuv420p[c];[0:v][c]overlay=0:0:enable='lt(t,{secs})'[v]",
-         "-map", "[v]", "-map", "0:a", "-c:v", "libx264", "-preset", "veryfast", "-crf", "21", "-pix_fmt", "yuv420p",
-         "-c:a", "copy", "-movflags", "+faststart", str(out)])
+    dur = duration(reel)
+    cmd = ["ffmpeg", "-nostdin", "-y", "-i", str(reel), "-i", str(thumb), "-filter_complex",
+           f"[1:v]scale={W}:{H},format=yuv420p[c];[0:v][c]overlay=0:0:eof_action=repeat:enable='lt(t,{secs})'[v]",
+           "-map", "[v]", "-map", "0:a", "-t", f"{dur:.3f}", "-c:v", "libx264", "-preset", "veryfast", "-crf", "21",
+           "-pix_fmt", "yuv420p", "-c:a", "copy", "-movflags", "+faststart", str(out)]
+    r = subprocess.run(cmd, capture_output=True, text=True, timeout=300, stdin=subprocess.DEVNULL)
+    if r.returncode:
+        raise RuntimeError("cover ffmpeg failed: " + r.stderr[-800:])
     return out
 
 
