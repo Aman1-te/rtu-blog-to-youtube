@@ -77,21 +77,56 @@ def clean(t):
     return re.sub(r"\s+", " ", html.unescape(t)).strip()
 
 
+class _Resp:
+    """Tiny stand-in for a requests.Response when the page came through the reader proxy."""
+    def __init__(self, text):
+        self.text, self.status_code, self.headers = text, 200, {}
+        self.content = text.encode()
+
+    def json(self):
+        return json.loads(self.text, strict=False)  # the reader turns \n escapes into real newlines
+
+    def raise_for_status(self):
+        pass
+
+
+def _via_reader(full_url):
+    """Hostinger sometimes blocks GitHub's servers outright; r.jina.ai fetches the page for us and returns it raw."""
+    r = requests.get("https://r.jina.ai/" + full_url, headers={"X-Return-Format": "text", "User-Agent": UA["User-Agent"]},
+                     timeout=(15, 90))
+    t = r.text.strip()
+    if r.status_code == 200 and t[:1] in "[{":
+        return _Resp(t)
+    if '"rest_post_invalid_page_number"' in t or '"code":"rest_' in t:
+        x = _Resp(t)
+        x.status_code = 400
+        return x
+    raise requests.RequestException(f"reader said {r.status_code}: {t[:80]}")
+
+
 def site_get(url, **kw):
-    """GET from the website, retrying a few times if the site or the network hiccups."""
+    """GET from the website; if the site refuses GitHub's servers, go through a reader proxy instead."""
     alt = url.replace(f"{SITE}/wp-json/", f"{SITE}/?rest_route=/") if "/wp-json/" in url else url
-    for k in range(6):
-        # every other try uses the ?rest_route= address, which some firewalls treat differently
+    for k in range(3):
         u = url if k % 2 == 0 else alt
         try:
-            r = requests.get(u, headers=UA, timeout=30, **kw)
+            r = requests.get(u, headers=UA, timeout=(10, 40), **kw)
             if r.status_code < 500 and r.status_code not in (403, 429):
                 return r
             print("site said", r.status_code, "- retrying")
         except requests.RequestException as e:
             print("site not reachable:", str(e)[:120], "- retrying")
-        time.sleep(30 * (k + 1))
-    return requests.get(url, headers=UA, timeout=30, **kw)
+        time.sleep(10 * (k + 1))
+    full = requests.Request("GET", url, params=kw.get("params")).prepare().url
+    for k in range(4):
+        try:
+            r = _via_reader(full)
+            print("site fetched through reader proxy")
+            return r
+        except Exception as e:
+            print("reader proxy failed:", str(e)[:120])
+            time.sleep(15 * (k + 1))
+    return requests.get(url, headers=UA, timeout=(10, 40), **kw)
 
 
 def fetch_posts():
@@ -102,8 +137,10 @@ def fetch_posts():
         if r.status_code == 400:
             break
         r.raise_for_status()
-        out += r.json()
-        if page >= int(r.headers.get("X-WP-TotalPages", "1")):
+        got = r.json()
+        out += got
+        total = r.headers.get("X-WP-TotalPages")
+        if (total and page >= int(total)) or (not total and len(got) < 100):
             break
         page += 1
     return out
@@ -436,10 +473,16 @@ def write_ass(caps, path, top):
 
 # ------------------------------------------------------------------ pictures
 def load_img(url):
-    try:
-        return ImageOps.exif_transpose(Image.open(io.BytesIO(requests.get(url, headers=UA, timeout=30).content))).convert("RGB")
-    except Exception:
-        return None
+    tries = [url]
+    if url.startswith(SITE):  # images on our own site: if the site blocks GitHub, get them through Jetpack's image CDN
+        tries.append("https://i0.wp.com/" + url.split("://", 1)[1])
+    for u in tries:
+        try:
+            r = requests.get(u, headers=UA, timeout=(10, 40))
+            return ImageOps.exif_transpose(Image.open(io.BytesIO(r.content))).convert("RGB")
+        except Exception:
+            continue
+    return None
 
 
 def featured_image(p):
