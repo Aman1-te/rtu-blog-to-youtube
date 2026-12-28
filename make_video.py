@@ -177,6 +177,29 @@ def fetch_post(pid):
     return r.json()
 
 
+_MODELS = []
+
+
+def _gemini_models():
+    """Text models to try, best first (the same list for every Gemini text call)."""
+    if _MODELS:
+        return list(_MODELS)
+    models = list(GEMINI_MODELS)
+    try:
+        lm = requests.get("https://generativelanguage.googleapis.com/v1beta/models", params={"key": GEMINI_KEY, "pageSize": 200}, timeout=30)
+        if lm.status_code != 200:
+            print("Gemini model list error:", lm.status_code, lm.text[:200])
+        found = [m["name"].split("/")[-1] for m in lm.json().get("models", [])
+                 if "generateContent" in m.get("supportedGenerationMethods", []) and "flash" in m["name"]
+                 and not re.search(r"image|tts|audio|live|embed|thinking|exp", m["name"])]
+        found.sort(key=lambda n: ("lite" in n, "preview" in n, [-int(x) for x in re.findall(r"\d+", n)[:2]]))
+        models = [m for m in models if m in found or m == os.environ.get("GEMINI_MODEL")] + [m for m in found if m not in models]
+    except Exception as e:
+        print("Gemini model list failed:", e)
+    _MODELS[:] = models
+    return list(models)
+
+
 def gemini_plan(p, title, excerpt):
     text = clean(p["content"]["rendered"])[:7000]
     tip = bool(p.get("is_tip"))
@@ -225,18 +248,7 @@ Post: {text}"""
     body = {"contents": [{"parts": [{"text": prompt}]}],
             "generationConfig": {"responseMimeType": "application/json", "temperature": 0.8}}
     last = []
-    models = list(GEMINI_MODELS)
-    try:
-        lm = requests.get("https://generativelanguage.googleapis.com/v1beta/models", params={"key": GEMINI_KEY, "pageSize": 200}, timeout=30)
-        if lm.status_code != 200:
-            print("Gemini model list error:", lm.status_code, lm.text[:200])
-        found = [m["name"].split("/")[-1] for m in lm.json().get("models", [])
-                 if "generateContent" in m.get("supportedGenerationMethods", []) and "flash" in m["name"]
-                 and not re.search(r"image|tts|audio|live|embed|thinking|exp", m["name"])]
-        found.sort(key=lambda n: ("lite" in n, "preview" in n, [-int(x) for x in re.findall(r"\d+", n)[:2]]))
-        models = [m for m in models if m in found or m == os.environ.get("GEMINI_MODEL")] + [m for m in found if m not in models]
-    except Exception as e:
-        print("Gemini model list failed:", e)
+    models = _gemini_models()
     for rnd in range(3):  # models are often busy (503): retry a few times
         if rnd:
             time.sleep(25 * rnd)
@@ -323,15 +335,15 @@ def fallback_plan(p, title, excerpt):
             "yt_title": title, "caption": title, "hashtags": []}
 
 
-def _gemini_json(prompt, temp=0.9):
+def _gemini_json(prompt, temp=0.8):
     """Small JSON answer from Gemini, with a hard time limit so a slow model can never hold up the run."""
     body = {"contents": [{"parts": [{"text": prompt}]}],
-            "generationConfig": {"responseMimeType": "application/json", "temperature": temp, "maxOutputTokens": 2048}}
+            "generationConfig": {"responseMimeType": "application/json", "temperature": temp, "maxOutputTokens": 8192}}
     end = time.time() + 300
     for rnd in range(2):
         if rnd:
             time.sleep(15)
-        for model in GEMINI_MODELS:
+        for model in _gemini_models()[:4]:
             left = end - time.time()
             if left < 20:
                 print("tip gemini: out of time")
@@ -340,8 +352,13 @@ def _gemini_json(prompt, temp=0.9):
                 r = requests.post(f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
                                   params={"key": GEMINI_KEY}, json=body, timeout=(10, min(75, left)))
                 if r.status_code != 200:
+                    print("tip gemini:", model, r.status_code, r.text[:120])
                     continue
-                raw = r.json()["candidates"][0]["content"]["parts"][0]["text"]
+                cand = r.json()["candidates"][0]
+                raw = "".join(x.get("text", "") for x in cand.get("content", {}).get("parts", []))
+                if "{" not in raw:
+                    print("tip gemini:", model, "no JSON, finish:", cand.get("finishReason"))
+                    continue
                 return json.loads(raw[raw.find("{"):raw.rfind("}") + 1])
             except Exception as e:
                 print("tip gemini:", str(e)[:150])
