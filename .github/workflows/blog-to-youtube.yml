@@ -25,6 +25,8 @@ jobs:
     timeout-minutes: 50
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: main   # always the newest state.json, even if this run waited in the queue behind another run
       - name: Is a video due?
         id: gate
         env:
@@ -56,7 +58,7 @@ jobs:
           python-version: "3.12"
       - name: Install tools
         if: steps.gate.outputs.due == 'true'
-        timeout-minutes: 8
+        timeout-minutes: 15
         run: |
           for i in 1 2 3; do timeout 150 sudo apt-get install -y -qq --no-install-recommends ffmpeg fonts-dejavu-core fonts-noto-core && break || (timeout 120 sudo apt-get update -qq; sleep 5); done
           ffmpeg -version | head -1
@@ -101,4 +103,23 @@ jobs:
           git config user.name "rtu-bot"
           git config user.email "bot@users.noreply.github.com"
           git add state.json
-          git diff --cached --quiet || (git commit -m "Uploaded new blog reels" && (git push || (git pull --rebase origin main && git push)))
+          git diff --cached --quiet && exit 0
+          cp state.json /tmp/mine.json
+          git commit -q -m "Uploaded new blog reels"
+          for i in 1 2 3 4 5; do
+            git push && exit 0
+            # someone else saved state.json meanwhile: merge both versions so no upload record is lost
+            git fetch -q origin main && git reset -q --hard origin/main
+            python3 - <<'PY'
+          import json
+          a = json.load(open("state.json")); b = json.load(open("/tmp/mine.json"))
+          a.setdefault("done", {}).update(b.get("done", {}))
+          a["uploads"] = sorted(set(a.get("uploads", [])) | set(b.get("uploads", [])))
+          seen = {t.get("at") for t in a.get("tips", [])}
+          a["tips"] = a.get("tips", []) + [t for t in b.get("tips", []) if t.get("at") not in seen]
+          json.dump(a, open("state.json", "w"), indent=1, ensure_ascii=False)
+          PY
+            git add state.json && git commit -q -m "Uploaded new blog reels (merged)" || true
+            sleep $((i * 5))
+          done
+          exit 1
