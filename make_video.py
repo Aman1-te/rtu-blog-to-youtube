@@ -1182,6 +1182,60 @@ def yt_upload(yt, path, title, description, tags):
 
 
 # ------------------------------------------------------------------ Instagram Reels
+BUFFER_KEY = os.environ.get("BUFFER_API_KEY", "")
+BUFFER_ORG = os.environ.get("BUFFER_ORG_ID", "6b13171c063e55f42c81dfc8")
+BUFFER_IG = os.environ.get("BUFFER_IG_CHANNEL", "6b1318388541f09ecb48d498")
+# which Shorts of the day also go to Instagram (1 = first of the day, the tech-tip one)
+IG_SLOTS = {int(x) for x in os.environ.get("IG_SLOTS", "1,5,8").split(",") if x.strip()}
+
+
+def _gql_str(t):
+    return json.dumps(t, ensure_ascii=False)
+
+
+def _buffer_gql(query):
+    r = requests.post("https://api.buffer.com", json={"query": query},
+                      headers={"Authorization": f"Bearer {BUFFER_KEY}", "Content-Type": "application/json"}, timeout=(15, 90))
+    d = r.json()
+    if r.status_code != 200 or d.get("errors"):
+        raise RuntimeError(f"buffer api {r.status_code}: {str(d)[:300]}")
+    return d["data"]
+
+
+def buffer_ig_upload(path, caption):
+    """Instagram Reel through Buffer (Instagram is connected there; no Facebook login needed)."""
+    b64 = lambda t: base64.b64encode(t.encode()).decode()
+    size = os.path.getsize(path)
+    with open(path, "rb") as fh:
+        r = requests.post("https://uploads.buffer.com/uploads", data=fh, timeout=(20, 600), headers={
+            "Authorization": f"Bearer {BUFFER_KEY}", "Tus-Resumable": "1.0.0",
+            "Content-Type": "application/offset+octet-stream", "Upload-Length": str(size),
+            "Upload-Metadata": f"filename {b64('reel.mp4')},organizationId {b64(BUFFER_ORG)}"})
+    if r.status_code not in (200, 201):
+        raise RuntimeError(f"buffer upload {r.status_code}: {r.text[:300]}")
+    asset = r.json()
+    aid, status = asset["id"], asset.get("status")
+    wait, t0 = 5, time.time()
+    while status != "ready":
+        if status == "failed" or time.time() - t0 > 900:
+            raise RuntimeError(f"buffer asset {aid} not ready: {status}")
+        time.sleep(wait)
+        wait = min(wait * 2, 60)
+        d = _buffer_gql(f'query {{ assets(input: {{ organizationId: {_gql_str(BUFFER_ORG)}, ids: [{_gql_str(aid)}] }}) '
+                        '{ edges { node { id status } } } }')
+        edges = d["assets"]["edges"]
+        status = edges[0]["node"]["status"] if edges else status
+    d = _buffer_gql(f'mutation {{ createPost(input: {{ text: {_gql_str(caption[:2100])}, channelId: {_gql_str(BUFFER_IG)}, '
+                    'schedulingType: automatic, mode: shareNow, '
+                    f'assets: [{{ video: {{ id: {_gql_str(aid)} }} }}], '
+                    'metadata: { instagram: { type: reel, shouldShareToFeed: true } } }) '
+                    '{ ... on PostActionSuccess { post { id } } ... on MutationError { message } } }')
+    res = d["createPost"]
+    if not res.get("post"):
+        raise RuntimeError("buffer post: " + str(res.get("message") or res)[:300])
+    return "buffer:" + res["post"]["id"]
+
+
 def ig_upload(path, caption):
     g = f"https://graph.facebook.com/{META_VER}"
     r = requests.post(f"{g}/{IG_USER}/media", data={"media_type": "REELS", "upload_type": "resumable", "caption": caption[:2100],
@@ -1278,6 +1332,7 @@ def main():
         print("No YouTube / Instagram / Facebook secrets yet - skipping.")
         return
     yt = youtube() if (have_yt and not DRY_RUN) else None
+    day_count = done_today
     for p in todo:
         plan = make_plan(p)
         if p.get("is_tip") and not plan.get("points"):
@@ -1332,8 +1387,9 @@ def main():
                 run(["cp", str(thumb), f"out/{p['id']}_thumb.jpg"])
             print("DRY RUN made reel", f"{duration(reel):.0f}s", "|", yt_title, "|", plan["hook"])
             continue
+        ig_now = bool(BUFFER_KEY) and (day_count + 1) in IG_SLOTS
         for name, ok, fn in (("youtube", yt is not None, lambda: yt_upload(yt, reel, yt_title, desc, tags)),
-                             ("instagram", have_ig, lambda: ig_upload(reel, caption)),
+                             ("instagram", ig_now or have_ig, lambda: buffer_ig_upload(reel, caption) if ig_now else ig_upload(reel, caption)),
                              ("facebook", have_fb, lambda: fb_upload(reel, f"{caption}\n\n{link}"))):
             if not ok:
                 continue
@@ -1361,6 +1417,7 @@ def main():
                 entry["playlist_error"] = str(e)[:200]
                 print("playlist error:", str(e)[:300])
             state.setdefault("uploads", []).append(datetime.datetime.now(datetime.timezone.utc).isoformat())
+            day_count += 1
             if is_tip:
                 state.setdefault("tips", []).append({"at": datetime.datetime.now(datetime.timezone.utc).isoformat(),
                                                      "title": plan["title"], "youtube": vid})
