@@ -1101,6 +1101,7 @@ PLAYLISTS = {
     "SEO Tips": ("seo", "google ranking", "rank", "keyword", "backlink", "local seo", "google business"),
     "Social Media Marketing": ("instagram", "facebook", "social media", "reels", "youtube", "linkedin", "whatsapp"),
     "Google & Meta Ads": ("ads", "ppc", "campaign", "meta ads", "google ads", "lead generation"),
+    "Cartoon Kahaniyan": (),
     "Tech Tips & AI Tools": ("ai tool", "chatgpt", "gemini", "smartphone", "android", "iphone", "phone trick", "gmail",
                              "google trick", "tech tip", "app "),
     "Digital Marketing Tips": (),
@@ -1276,6 +1277,29 @@ def fb_upload(path, description):
 
 # ------------------------------------------------------------------ main
 IST = datetime.timedelta(hours=5, minutes=30)
+CARTOON = os.environ.get("CARTOON_REELS", "1") == "1"
+
+
+def build_cartoon(p, work):
+    """A cartoon story reel (cartoon.py) about this blog post / tip. Returns (video, plan, thumbnail)."""
+    import cartoon, cartoon_sample as cs
+    title = clean(p["title"]["rendered"])
+    body = clean(p["content"]["rendered"])[:1500]
+    story = cs.make_story(f"{title}. {body}")
+    audio, durs = cs.voice(story, work)
+    music = sorted(Path("assets/music").glob("*.mp3"))
+    reel = work / "cartoon.mp4"
+    cartoon.render(story, durs, audio, reel, work, mode="drawn", music=random.choice(music) if music else None)
+    thumb = work / "cartoon_thumb.jpg"
+    subprocess.run(["ffmpeg", "-nostdin", "-y", "-loglevel", "error", "-ss", f"{max(0.5, min(durs[0] - 0.3, 1.6)):.2f}",
+                    "-i", str(reel), "-frames:v", "1", "-q:v", "3", str(thumb)], check=True, timeout=120)
+    sc = story["scenes"]
+    plan = {"title": story.get("title") or title, "yt_title": story.get("yt_title") or title,
+            "caption": story.get("ig_caption") or title, "hashtags": story.get("hashtags") or [],
+            "hook": sc[0].get("caption", ""), "excerpt": clean(p["excerpt"]["rendered"]) or title,
+            "points": [{"text": x.get("caption", ""), "say": x.get("bubble", "")} for x in sc],
+            "yt_intro": story.get("ig_caption") or title, "cartoon": True}
+    return reel, plan, thumb
 SLOTS = [tuple(int(x) for x in t.split(":")) for t in
          os.environ.get("SLOTS", "07:20,09:05,10:50,12:35,14:20,16:05,17:50,19:35,21:20").split(",") if t.strip()]
 
@@ -1334,27 +1358,39 @@ def main():
     yt = youtube() if (have_yt and not DRY_RUN) else None
     day_count = done_today
     for p in todo:
-        plan = make_plan(p)
-        if p.get("is_tip") and not plan.get("points"):
-            print("tech-tip script failed - skipped")
-            continue
         work = Path(tempfile.mkdtemp())
-        reel, thumb_pic = build_reel(p, plan, work)
-        try:
-            thumb = make_thumb(plan, thumb_pic, work)
-        except Exception as e:
-            thumb = None
-            print("thumbnail make error:", e)
-        if thumb and os.environ.get("COVER_FRAME", "1") == "1":
+        plan = None
+        # the Shorts that also go to Instagram are made as cartoon story reels
+        if CARTOON and (day_count + 1) in IG_SLOTS:
             try:
-                reel = put_cover(reel, thumb, work)
+                reel, plan, thumb = build_cartoon(p, work)
+                print("cartoon reel ->", plan["title"])
             except Exception as e:
-                print("cover frame skipped:", e)
+                print("cartoon failed, making a normal Short:", str(e)[:300])
+                plan = None
+        if plan is None:
+            plan = make_plan(p)
+            if p.get("is_tip") and not plan.get("points"):
+                print("tech-tip script failed - skipped")
+                continue
+            reel, thumb_pic = build_reel(p, plan, work)
+            try:
+                thumb = make_thumb(plan, thumb_pic, work)
+            except Exception as e:
+                thumb = None
+                print("thumbnail make error:", e)
+            if thumb and os.environ.get("COVER_FRAME", "1") == "1":
+                try:
+                    reel = put_cover(reel, thumb, work)
+                except Exception as e:
+                    print("cover frame skipped:", e)
         link = p["link"]
         is_tip = bool(p.get("is_tip"))
         tags_h = [h if h.startswith("#") else "#" + h for h in plan.get("hashtags", [])][:10]
         hashtags = " ".join(tags_h + ["#RamaTechUltimate", "#DigitalMarketing", "#Shorts"])
-        caption = (f"{plan.get('caption') or plan['title']}\n\n" + ("" if is_tip else "📖 पूरी गाइड: link in bio\n\n") + hashtags)
+        ig_tags = [h for h in dict.fromkeys(tags_h + ["#RamaTechUltimate"]) if h.lower() != "#shorts"][:8]
+        caption = (f"{plan.get('caption') or plan['title']}\n\n" + ("" if (is_tip or plan.get("cartoon")) else "📖 पूरी गाइड: link in bio\n\n")
+                   + " ".join(ig_tags))
         no_s = [h for h in tags_h if h.lower() != "#shorts"]
         yt_tags_h = no_s[:3] + ["#Shorts"]
         point_lines = "\n".join(f"✅ {pt.get('text', '')} – {pt.get('say', '')}" for pt in plan.get("points", []))
@@ -1410,7 +1446,7 @@ def main():
                 except Exception as e:
                     print("thumbnail error:", str(e)[:300])
             try:
-                entry["playlist"] = yt_add_to_playlist(yt, vid, "Tech Tips & AI Tools" if is_tip else
+                entry["playlist"] = yt_add_to_playlist(yt, vid, "Cartoon Kahaniyan" if plan.get("cartoon") else "Tech Tips & AI Tools" if is_tip else
                                                        pick_playlist(plan["title"] + " " + yt_title, plan.get("playlist")))
                 print("playlist ->", entry["playlist"])
             except Exception as e:
