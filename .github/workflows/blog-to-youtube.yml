@@ -60,9 +60,11 @@ jobs:
         if: steps.gate.outputs.due == 'true'
         timeout-minutes: 15
         run: |
-          for i in 1 2 3; do timeout 150 sudo apt-get install -y -qq --no-install-recommends ffmpeg fonts-dejavu-core fonts-noto-core && break || (timeout 120 sudo apt-get update -qq; sleep 5); done
+          for i in 1 2 3; do timeout 150 sudo apt-get install -y -qq --no-install-recommends ffmpeg fonts-dejavu-core fonts-noto-core libcairo2 && break || (timeout 120 sudo apt-get update -qq; sleep 5); done
           ffmpeg -version | head -1
           pip install -q -r requirements.txt
+          mkdir -p assets/fonts
+          for w in Bold ExtraBold; do curl -sfL --retry 3 -o assets/fonts/Poppins-$w.ttf "https://github.com/google/fonts/raw/main/ofl/poppins/Poppins-$w.ttf" || true; done
       - name: Make and upload videos
         if: steps.gate.outputs.due == 'true'
         env:
