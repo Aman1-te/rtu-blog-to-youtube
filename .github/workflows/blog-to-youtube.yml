@@ -76,6 +76,8 @@ jobs:
           IG_ACCESS_TOKEN: ${{ secrets.IG_ACCESS_TOKEN }}
           FB_PAGE_ID: ${{ secrets.FB_PAGE_ID }}
           FB_PAGE_TOKEN: ${{ secrets.FB_PAGE_TOKEN }}
+          BUFFER_API_KEY: ${{ secrets.BUFFER_API_KEY }}
+          IG_SLOTS: "1,5,8"
           VIDEO_LANG: hi
           TTS_VOICE: hi-IN-MadhurNeural
           TTS_RATE: "+15%"
