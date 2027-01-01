@@ -4,3 +4,5 @@ edge-tts
 google-api-python-client
 google-auth
 deep-translator
+cairocffi
+numpy
