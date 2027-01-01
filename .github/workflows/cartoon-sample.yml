@@ -1,0 +1,48 @@
+name: Cartoon sample
+
+on:
+  workflow_dispatch:
+    inputs:
+      topic:
+        description: "Topic for the sample cartoon reel (blank = default)"
+        default: ""
+
+permissions:
+  contents: write
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install tools
+        timeout-minutes: 15
+        run: |
+          for i in 1 2 3; do timeout 200 sudo apt-get install -y -qq --no-install-recommends ffmpeg fonts-noto-core libcairo2 && break || (timeout 120 sudo apt-get update -qq; sleep 5); done
+          pip install -q -r requirements.txt cairocffi numpy
+          mkdir -p assets/fonts
+          for w in Bold ExtraBold; do curl -sfL -o assets/fonts/Poppins-$w.ttf "https://github.com/google/fonts/raw/main/ofl/poppins/Poppins-$w.ttf"; done
+          ls -la assets/fonts
+      - name: Make both samples
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GEMINI_VOICE: Puck
+          TTS_VOICE: hi-IN-MadhurNeural
+          TTS_RATE: "+15%"
+          VIDEO_LANG: hi
+          TOPIC: ${{ github.event.inputs.topic }}
+        run: python -u cartoon_sample.py
+      - name: Save samples
+        run: |
+          git config user.name "rtu-bot"
+          git config user.email "bot@users.noreply.github.com"
+          git add samples
+          git commit -q -m "Cartoon reel samples" || exit 0
+          for i in 1 2 3 4 5; do git push && exit 0; git pull -q --rebase origin main; sleep 5; done
+          exit 1
