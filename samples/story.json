@@ -1,0 +1,65 @@
+{
+ "title": "Slow Website Se Customer Bhaag Gaye?",
+ "yt_title": "Customer Kyo Bhaag Rahe Hain? | Website Speed Kaise Badhaye",
+ "ig_caption": "Kya aapki website khulne me sadiyan lagti hain? 3 second se zyada wait koi customer nahi karta!\nRama Tech Ultimate se apni site ko rocket banaiye.\nAapki website kitni der me khulti hai?",
+ "hashtags": [
+  "#WebsiteSpeed",
+  "#DigitalMarketingIndia",
+  "#SmallBusinessIndia",
+  "#RamaTechUltimate",
+  "#WebDesignTips",
+  "#BusinessGrowth"
+ ],
+ "scenes": [
+  {
+   "setting": "shop",
+   "left": "shopkeeper",
+   "right": "customer",
+   "mood_left": "worried",
+   "mood_right": "angry",
+   "speaker": "right",
+   "bubble": "Kal aayegi kya ye website?",
+   "caption": "Slow website se customer gaya!",
+   "say": "तीन second से ज्यादा लोड टाइम मतलब पक्का ग्राहक गया!",
+   "image_prompt": "Worried Indian shopkeeper watching an impatient customer frowning at a smartphone screen showing a loading wheel inside a grocery shop."
+  },
+  {
+   "setting": "office",
+   "left": "shopkeeper",
+   "right": "website",
+   "mood_left": "sad",
+   "mood_right": "sad",
+   "speaker": "right",
+   "bubble": "Heavy images ne thaka diya!",
+   "caption": "Bhari files bani vajah!",
+   "say": "भारी images और बेकार plugins वेबसाइट को कछुआ बना देते हैं।",
+   "image_prompt": "Sad Indian shopkeeper looking at an exhausted cute website cartoon character sweating under heavy digital weight in an office."
+  },
+  {
+   "setting": "office",
+   "left": "expert",
+   "right": "shopkeeper",
+   "mood_left": "happy",
+   "mood_right": "shocked",
+   "speaker": "left",
+   "bubble": "Image compress aur fast hosting lagao!",
+   "caption": "Speed badhane ka aasan raaz",
+   "say": "Images compress करें और Rama Tech Ultimate से fast hosting लें।",
+   "image_prompt": "Confident digital expert in glasses advising a surprised Indian shopkeeper in an office while pointing at a rocket chart."
+  },
+  {
+   "setting": "shop",
+   "left": "shopkeeper",
+   "right": "customer",
+   "mood_left": "happy",
+   "mood_right": "happy",
+   "speaker": "right",
+   "bubble": "Blink karte hi order done!",
+   "caption": "Fast website double sales!",
+   "say": "वेबसाइट रॉकेट जैसी तेज, तो बिक्री और मुनाफा दोनों डबल!",
+   "image_prompt": "Happy Indian shopkeeper and smiling customer celebrating together inside a vibrant shop with shopping bags around them."
+  }
+ ],
+ "cta_text": "Comment karo: SPEED",
+ "cta_say": "अपनी वेबसाइट की स्पीड टेस्ट कराने के लिए कमेंट में SPEED लिखें और फॉलो करें!"
+}
