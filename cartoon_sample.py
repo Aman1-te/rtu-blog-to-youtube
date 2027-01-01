@@ -37,7 +37,7 @@ title, yt_title, ig_caption, hashtags, scenes, cta_text, cta_say."""
 def make_story(topic):
     story = mv._gemini_json(STORY_PROMPT.format(topic=topic), temp=0.9)
     if not story or not story.get("scenes"):
-        raise SystemExit("Gemini story failed")
+        raise RuntimeError("Gemini story failed")
     story["scenes"] = story["scenes"][:5]
     return story
 
